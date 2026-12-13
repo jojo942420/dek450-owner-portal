@@ -225,7 +225,9 @@ export function assistantRoutes(authorized: (ctx: RouterContext) => Promise<stri
         if (!excerpts.length) return privateReply({ ...answer, replies: ['The available sources do not provide a verifiable answer to that question. Please contact the pharmacy.'] });
         const selected = evidence.find(source => source.id === excerpts[0].id)!;
         return privateReply({ ...answer, matched: true,
-          replies: [(selected.external ? 'The approved official page states: ' : 'The reviewed information states: ') + '“' + excerpts[0].quote + '”',
+          productIds: items.some(item => item.id === selected.id) ? [selected.id]
+            : state.sources.find(source => source.id === selected.id)?.productIds || state.faqs.find(faq => faq.id === selected.id)?.productIds || productIds,
+          replies: [(selected.external ? 'The approved official page states: ' : items.some(item => item.id === selected.id) ? 'The catalogue entry states: ' : 'The approved answer states: ') + '“' + excerpts[0].quote + '”',
             ...(selected.external ? ['Page retrieved ' + fetchedAt.slice(0, 10) + '. Confirm the pack held by the branch.'] : [])],
           actions: [{ label: selected.title, href: selected.url }] });
       } catch { return privateReply({ matched: false, gap: 'web-update', productIds: [], replies: ['Official research is temporarily unavailable. Please contact the pharmacy or try again.'], actions: [{ label: 'Call the pharmacy', href: 'tel:+233502113175' }] }); }

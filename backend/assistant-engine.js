@@ -51,6 +51,7 @@ export function createAssistant() {
   let previousIntent = '';
   return {
     reset() { previousProducts = []; previousBranch = ''; previousIntent = ''; },
+    setProducts(ids) { previousProducts = ids.slice(0, 3); },
     setBranch(branch) { previousBranch = Object.hasOwn(branches, branch) ? branch : ''; },
     answer(question, data = {}) {
       const q = normalize(question);
