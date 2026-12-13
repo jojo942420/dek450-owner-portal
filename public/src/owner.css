@@ -132,3 +132,65 @@ section[id] { scroll-margin-top: 1rem; }
   #app main:has(.owner-jumps) { position: relative; padding-inline-start: 12.5rem; }
   #app main .owner-jumps { position: absolute; top: 2rem; bottom: 3.5rem; left: 0; width: 11.5rem; margin: 0; align-content: start; flex-direction: column; align-items: stretch; }
 }
+
+/* Owner workspace and sign-in */
+#login {
+  width: min(100%, 71rem);
+  margin-inline: auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 27rem);
+  gap: clamp(1.25rem, 4vw, 3rem);
+  padding: clamp(1rem, 4vw, 3.5rem);
+}
+#login::before {
+  content: "";
+  width: 100%;
+  min-height: 35rem;
+  border-radius: .9rem;
+  border: 1px solid #e5e2dc;
+  background: #f2e7d6 url("https://dek450pharm.com/assets/shop/retail-hero.webp") 68% center / cover no-repeat;
+}
+#login .login-card {
+  width: 100%;
+  padding: clamp(1.35rem, 4vw, 2.5rem);
+  border-radius: .9rem;
+  box-shadow: 0 14px 40px #19372c0e;
+}
+#login .login-card h1 { font-family: var(--dek-font); font-weight: 800; letter-spacing: -.045em; }
+#login .login-card form input { border-color: #a4b2a8; background: #fdfcf9; }
+#login #login-button { min-height: 48px; background: #07552f; border-color: #07552f; color: white; }
+#login #login-button:hover:not(:disabled) { background: #064525; }
+#login #owner-gate-status:empty { display: none; }
+#login .login-card > a { display: inline-block; margin-top: .55rem; font-size: .88rem; font-weight: 700; }
+
+#app > header nav { min-height: 4rem; }
+#app .owner-jumps { gap: .42rem; }
+#app .owner-jumps a { display: flex; align-items: center; gap: .55rem; min-height: 44px; padding: .45rem .55rem; }
+#app .owner-jumps a::before,
+#app .launch-branch h3::before {
+  content: "";
+  display: inline-block;
+  width: 1.6rem;
+  height: 1.6rem;
+  flex: 0 0 1.6rem;
+  border-radius: .33rem;
+  background: url("https://dek450pharm.com/assets/shop/retail-icons.webp") var(--owner-icon-x, 66.6667%) var(--owner-icon-y, 100%) / 400% 400% no-repeat;
+}
+#app .owner-jumps a:is([href*="product"], [href*="inventory"], [href*="stock"], [href*="editor"]) { --owner-icon-x: 100%; --owner-icon-y: 66.6667%; }
+#app .owner-jumps a:is([href*="delivery"], [href*="shipping"]) { --owner-icon-x: 33.3333%; --owner-icon-y: 66.6667%; }
+#app .owner-jumps a:is([href*="launch"], [href*="preview"], [href*="publish"]) { --owner-icon-x: 0%; }
+#app .panel { padding: clamp(.95rem, 2vw, 1.45rem); box-shadow: 0 4px 14px #19372c08; }
+#app .panel > h2 { font: 800 clamp(1.24rem, 2.5vw, 1.6rem)/1.2 var(--dek-font); letter-spacing: -.025em; }
+#app .metrics > * { min-width: 0; }
+#app .editor-row { gap: .65rem .9rem; padding: .75rem .6rem; }
+#app .editor-row h3 { font-size: 1rem; overflow-wrap: anywhere; }
+#app .editor-row :is(input, select), #app .owner-delivery :is(input:not([type="checkbox"]), select) { min-height: 44px; }
+#app .launch-branch { background: #f8faf5; }
+#app .launch-branch h3 { display: flex; align-items: center; gap: .45rem; --owner-icon-y: 66.6667%; }
+#app .launch-branch h3::before { mix-blend-mode: multiply; }
+
+@media (max-width: 740px) {
+  #login { grid-template-columns: minmax(0, 1fr); justify-items: center; align-content: center; gap: .8rem; }
+  #login::before, #login .login-card { max-width: 30rem; }
+  #login::before { min-height: clamp(8rem, 34vw, 12rem); background-position: 60% 59%; }
+  #app .owner-jumps a { flex: 1 1 auto; }
+}
