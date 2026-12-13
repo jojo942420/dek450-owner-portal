@@ -13,12 +13,15 @@ async function request(method, route, config = {}, body) {
     referrerPolicy: 'no-referrer',
     signal: AbortSignal.timeout(15000),
   });
-  if (!response.ok) throw Object.assign(new Error('Owner dashboard request failed'), { status: response.status });
+  if (!response.ok) {
+    const details = await response.json().catch(() => ({}));
+    throw Object.assign(new Error(typeof details.error === 'string' ? details.error : 'The request failed. Please retry.'), { status: response.status });
+  }
   return { data: await response.json() };
 }
 
 export const api = {
   get: (path, config) => request('GET', path, config),
-  post: (path, body) => request('POST', path, {}, body),
+  post: (path, body, config) => request('POST', path, config, body),
   delete: (path, config) => request('DELETE', path, config),
 };

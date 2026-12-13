@@ -1,5 +1,6 @@
 import { api } from "./api.js";
 import { mountOwner } from './owner.js';
+import { mountAssistantAdmin } from './assistant-admin.js';
 
 
 const login = document.getElementById('login') ;
@@ -11,6 +12,7 @@ const app = document.getElementById('app') ;
 const key = 'dek450_owner_session';
 
 let token = '';
+let cleanupAssistant;
 try { token = sessionStorage.getItem(key) || ''; } catch {}
 
 function saveToken(value        ) {
@@ -29,6 +31,7 @@ function failureStatus(error         )                     {
 }
 
 function showLogin(status = '') {
+  cleanupAssistant?.();
   app.replaceChildren();
   app.hidden = true;
   login.hidden = false;
@@ -41,6 +44,8 @@ async function openDashboard() {
   const parsed = new DOMParser().parseFromString(data.markup, 'text/html');
   app.replaceChildren(...parsed.body.childNodes);
   mountOwner(data);
+  cleanupAssistant?.();
+  cleanupAssistant = mountAssistantAdmin({ api, requestOptions, items: data.items });
   document.getElementById('sign-out')?.addEventListener('click', async () => {
     try {
       await api.delete('/api/owner/session', requestOptions());
