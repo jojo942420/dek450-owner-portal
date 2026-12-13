@@ -108,7 +108,6 @@ section[id] { scroll-margin-top: 1rem; }
 .login-card form input { width: 100%; min-height: 44px; }
 .login-card form button { min-height: 44px; }
 .login-card img { display: block; }
-#sign-out { color: #143d2b; border: 1px solid #ccd5c9; background: white; }
 #owner-gate-status { min-height: 1.4em; color: #5d4840; }
 
 /* Dek450 retail dashboard */
@@ -157,8 +156,16 @@ section[id] { scroll-margin-top: 1rem; }
 }
 #login .login-card h1 { font-family: var(--dek-font); font-weight: 800; letter-spacing: -.045em; }
 #login .login-card form input { border-color: #a4b2a8; background: #fdfcf9; }
-#login #login-button { min-height: 48px; background: #07552f; border-color: #07552f; color: white; }
-#login #login-button:hover:not(:disabled) { background: #064525; }
+#login #login-button { min-height: 48px; }
+
+.assistant-confirm {
+  width: min(440px, calc(100% - 32px)); padding: 22px;
+  border: 1px solid var(--line, #d3dfd2); border-radius: 12px;
+  background: white; color: var(--ink, #153628);
+}
+.assistant-confirm h2 { margin: 0 0 12px; }
+.assistant-confirm p { margin: 0 0 16px; }
+.assistant-confirm::backdrop { background: #162f25a6; }
 #login #owner-gate-status:empty { display: none; }
 #login .login-card > a { display: inline-block; margin-top: .55rem; font-size: .88rem; font-weight: 700; }
 

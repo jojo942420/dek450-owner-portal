@@ -4,7 +4,8 @@ import { readFile } from 'node:fs/promises';
 const files = new Map([
   ['/', ['public/index.html', 'text/html; charset=utf-8']],
   ['/src/owner.css', ['public/src/owner.css', 'text/css; charset=utf-8']],
-  ...['main', 'api', 'owner', 'model', 'checkout'].map(name => [
+  ['/src/action-buttons.css', ['public/src/action-buttons.css', 'text/css; charset=utf-8']],
+  ...['main', 'api', 'owner', 'model', 'checkout', 'assistant-admin'].map(name => [
     '/src/' + name + '.js', ['public/src/' + name + '.js', 'text/javascript; charset=utf-8'],
   ]),
 ]);

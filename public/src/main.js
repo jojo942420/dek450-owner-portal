@@ -1,6 +1,6 @@
 import { api } from "./api.js";
 import { mountOwner } from './owner.js';
-import { mountAssistantAdmin } from './assistant-admin.js';
+import { mountAssistantAdmin } from './assistant-admin.js?v=action-buttons-1';
 
 
 const login = document.getElementById('login') ;
@@ -38,15 +38,30 @@ function showLogin(status = '') {
   message.textContent = status;
 }
 
+function styleDashboardActions() {
+  for (const [selector, variant] of [
+    ['#sign-out, a[href*="/commits/main/shop/availability.json"]', 'tertiary'],
+    ['#pilot-preview, #copy, .owner-shop-link, a[href*="/edit/main/shop/availability.json"]', 'secondary'],
+    ['#prepare', 'primary']
+  ]) {
+    for (const control of app.querySelectorAll(selector)) control.dataset.button = variant;
+  }
+}
+
 async function openDashboard() {
   const { data } = await api.get('/api/owner/dashboard', requestOptions());
   if (!data || typeof data.markup !== 'string' || !Array.isArray(data.items)) throw new Error('Unexpected dashboard response');
   const parsed = new DOMParser().parseFromString(data.markup, 'text/html');
   app.replaceChildren(...parsed.body.childNodes);
+  styleDashboardActions();
   mountOwner(data);
   cleanupAssistant?.();
   cleanupAssistant = mountAssistantAdmin({ api, requestOptions, items: data.items });
-  document.getElementById('sign-out')?.addEventListener('click', async () => {
+  const signOut = document.getElementById('sign-out');
+  signOut?.addEventListener('click', async () => {
+    if (signOut.disabled) return;
+    signOut.disabled = true;
+    signOut.setAttribute('aria-busy', 'true');
     try {
       await api.delete('/api/owner/session', requestOptions());
       saveToken('');
@@ -55,16 +70,27 @@ async function openDashboard() {
     } catch {
       const status = document.getElementById('owner-status');
       if (status) status.textContent = 'Sign-out could not be confirmed. Try again.';
+    } finally {
+      signOut.removeAttribute('aria-busy');
+      signOut.disabled = false;
     }
   });
   login.hidden = true;
   app.hidden = false;
+  const heading = app.querySelector('h1');
+  if (heading) {
+    heading.tabIndex = -1;
+    heading.focus();
+  }
 }
 
 form.addEventListener('submit', async event => {
   event.preventDefault();
+  if (button.disabled) return;
   const data = new FormData(form);
   button.disabled = true;
+  button.setAttribute('aria-busy', 'true');
+  button.textContent = 'Signing in…';
   message.textContent = 'Signing in…';
   try {
     const result = await api.post('/api/owner/session', { email: data.get('email'), password: data.get('password') });
@@ -79,6 +105,8 @@ form.addEventListener('submit', async event => {
       : status === 429 ? 'Too many attempts. Try again in 15 minutes.'
       : 'The dashboard is temporarily unavailable. Try again shortly.';
   } finally {
+    button.removeAttribute('aria-busy');
+    button.textContent = 'Sign in';
     button.disabled = false;
   }
 });

@@ -1,0 +1,153 @@
+:root {
+  --action-ink: #103f28;
+  --action-green: #07552f;
+  --action-hover: #103f28;
+  --action-pressed: #052c19;
+  --action-wash: #edf5ef;
+  --action-selected: #deeee4;
+  --action-border: #758b7f;
+  --action-focus: #28634d;
+  --action-danger: #a12e32;
+  --action-danger-hover: #842329;
+  --action-disabled-text: #52645a;
+}
+
+[data-button] {
+  --button-text: #fff;
+  --button-fill: var(--action-green);
+  --button-border: transparent;
+  --button-hover: var(--action-hover);
+  --button-pressed: var(--action-pressed);
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  max-inline-size: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border: 1px solid var(--button-border);
+  border-radius: 9px;
+  background: var(--button-fill);
+  color: var(--button-text);
+  font: inherit;
+  font-size: .9rem;
+  font-weight: 700;
+  line-height: 1.3;
+  text-align: center;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+[data-button="secondary"] {
+  --button-text: var(--action-ink);
+  --button-fill: #fff;
+  --button-border: var(--action-border);
+  --button-hover: var(--action-wash);
+  --button-pressed: var(--action-selected);
+}
+
+:is([data-button="tertiary"], [data-button="icon"], [data-button="toggle"]) {
+  --button-text: var(--action-ink);
+  --button-fill: transparent;
+  --button-hover: var(--action-wash);
+  --button-pressed: var(--action-selected);
+}
+
+[data-button="icon"] {
+  inline-size: 44px;
+  block-size: 44px;
+  padding: 0;
+  flex: none;
+  font-size: 1.25rem;
+}
+
+[data-button="toggle"][aria-pressed="true"] {
+  --button-fill: var(--action-selected);
+  --button-border: var(--action-border);
+}
+
+[data-button="destructive"] {
+  --button-fill: var(--action-danger);
+  --button-hover: var(--action-danger-hover);
+  --button-pressed: #671a20;
+}
+
+[data-button="warn"] {
+  --button-text: var(--action-danger-hover);
+  --button-fill: #fff;
+  --button-border: #bc7678;
+  --button-hover: #fff2f1;
+  --button-pressed: #f8e3e2;
+}
+
+@media (hover: hover) {
+  [data-button]:hover:not(:disabled) {
+    background: var(--button-hover);
+    color: var(--button-text);
+    filter: none;
+  }
+}
+
+[data-button]:active:not(:disabled) {
+  background: var(--button-pressed);
+  color: var(--button-text);
+}
+
+[data-button]:focus-visible {
+  outline: 3px solid var(--action-focus);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px #fff;
+}
+
+[data-button]:disabled {
+  --button-fill: #edf1ed;
+  --button-border: #c5d0c7;
+  --button-text: var(--action-disabled-text);
+  opacity: 1;
+  cursor: default;
+}
+
+[data-button][aria-busy="true"] {
+  cursor: progress;
+}
+
+[data-button][aria-busy="true"]::after {
+  content: "";
+  flex: none;
+  inline-size: 12px;
+  block-size: 12px;
+  border: 2px solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+  animation: action-spin .8s linear infinite;
+}
+
+[data-button][data-feedback="success"] {
+  --button-fill: #e2f2e7;
+  --button-hover: #d5ebdc;
+  --button-pressed: #c7e0d0;
+  --button-border: #758b7f;
+  --button-text: var(--action-ink);
+}
+
+.button-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.button-actions.end { justify-content: flex-end; }
+.button-actions .button-group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.button-actions :is(a, button) { min-height: 44px; }
+.action-icon { width: 1.1em; height: 1.1em; flex: none; }
+
+@keyframes action-spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) {
+  [data-button][aria-busy="true"]::after { animation: none; }
+}
+@media (max-width: 440px) {
+  .button-actions.stack > :is(a, button), .button-actions.stack > .button-group,
+  .button-actions.stack > .button-group > :is(a, button) { width: 100%; }
+}
+@media (forced-colors: active) {
+  [data-button]:focus-visible { outline-color: Highlight; box-shadow: none; }
+  [data-button="toggle"][aria-pressed="true"] { border-color: Highlight; }
+}

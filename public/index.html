@@ -8,6 +8,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' https://dek450pharm.com; connect-src https://api-v2.appdeploy.ai; base-uri 'none'; form-action 'none'; object-src 'none'">
   <title>Dek450 Owner Dashboard</title>
   <link rel="stylesheet" href="./src/owner.css">
+  <link rel="stylesheet" href="./src/action-buttons.css?v=1">
   <link rel="icon" href="https://dek450pharm.com/assets/brand/dek450-mortar-and-pestle.png">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:wght@400..700&amp;family=Plus+Jakarta+Sans:wght@400..800&amp;display=swap">
 </head>
@@ -20,13 +21,13 @@
       <form id="login-form" method="post">
         <label>Email address <input name="email" type="email" autocomplete="username" required maxlength="254"></label>
         <label>Password <input id="owner-password" name="password" type="password" autocomplete="current-password" required maxlength="256"></label>
-        <button id="login-button" type="submit" disabled>Sign in</button>
+        <button id="login-button" type="submit" data-button="primary" disabled>Sign in</button>
       </form>
       <p id="owner-gate-status" role="status" aria-live="polite"></p>
-      <a href="https://dek450pharm.com/">Back to Dek450 Pharmacy</a>
+      <a href="https://dek450pharm.com/" data-button="tertiary">Back to Dek450 Pharmacy</a>
     </section>
   </main>
   <div id="app" hidden></div>
-  <script type="module" src="./src/main.js"></script>
+  <script type="module" src="./src/main.js?v=action-buttons-1"></script>
 </body>
 </html>
