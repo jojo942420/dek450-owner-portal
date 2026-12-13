@@ -15,18 +15,25 @@ export function mountAssistantAdmin({ api, requestOptions, items }) {
   nav?.append(link);
   const section = node('section', '', 'panel publish-panel assistant-admin');
   section.id = 'assistant-knowledge';
-  section.append(node('h2', 'Assistant learning'), node('p', 'Review product and store answers before publishing. Customer messages are never stored here. Personal medicine questions go to a pharmacist.', 'secondary'));
-  const status = node('p', '', 'secondary');
+  const introduction = node('div', '', 'assistant-intro');
+  const title = node('h2', 'Assistant learning');
+  title.id = 'assistant-knowledge-title';
+  section.setAttribute('aria-labelledby', title.id);
+  introduction.append(title, node('p', 'Review product and store answers before publishing. Customer messages are never stored here. Personal medicine questions go to a pharmacist.', 'secondary'));
+  const status = node('p', '', 'assistant-status');
   status.setAttribute('role', 'status');
   const refresh = node('button', 'Reload knowledge');
   refresh.type = 'button';
   refresh.dataset.button = 'secondary';
-  const content = node('div');
-  section.append(refresh, status, content);
+  const header = node('div', '', 'assistant-heading');
+  const content = node('div', '', 'assistant-content');
+  header.append(introduction, refresh);
+  section.append(header, status, content);
   main.append(section);
   let state;
   let active = true;
   let busy = false;
+  let initialLoad = true;
   let selectedId = '';
   const productName = id => items.find(item => item.id === id)?.name || id;
   async function load() {
@@ -45,6 +52,10 @@ export function mountAssistantAdmin({ api, requestOptions, items }) {
     } finally {
       refresh.disabled = false;
       refresh.removeAttribute('aria-busy');
+      if (initialLoad && active && location.hash === '#assistant-knowledge' && document.activeElement === title) {
+        section.scrollIntoView({ block: 'start' });
+      }
+      initialLoad = false;
     }
   }
 
@@ -135,17 +146,15 @@ export function mountAssistantAdmin({ api, requestOptions, items }) {
   }
   function render() {
     content.replaceChildren();
-    const gaps = node('div', '', 'assistant-review-group');
+    const gaps = node('section', '', 'assistant-review-group assistant-queue');
     gaps.append(node('h3', 'Topics awaiting review'));
     const pending = state.gaps.filter(gap => gap.status === 'pending');
-    if (!pending.length) gaps.append(node('p', 'No topics awaiting review.', 'secondary'));
+    if (!pending.length) gaps.append(node('p', 'No topics awaiting review.', 'assistant-empty'));
     for (const gap of pending) {
       const row = node('article', '', 'assistant-review-row');
       row.append(node('strong', headings[gap.topic] || 'Unanswered topic'), node('p', gap.productIds.map(productName).join(', ') || 'General store question', 'secondary'), actionButton('Mark reviewed', 'resolve-gap', gap.id));
       gaps.append(row);
     }
-    content.append(gaps);
-
     const form = node('form', '', 'assistant-editor');
     form.append(node('h3', 'Create or edit an answer'));
     const question = field(form, 'Question', 'question');
@@ -176,13 +185,13 @@ export function mountAssistantAdmin({ api, requestOptions, items }) {
         productIds: product.value ? [product.value] : [], branch: branch.value, reviewUntil: reviewUntil.value + 'T23:59:59Z',
       } }, save);
     });
-    content.append(form);
-    const entries = node('div', '', 'assistant-review-group');
+    content.append(form, gaps);
+    const entries = node('section', '', 'assistant-review-group assistant-library');
     entries.append(node('h3', 'Answer library'));
-    if (!state.faqs.length) entries.append(node('p', 'Create a sourced answer, save it as a draft, then review and publish.', 'secondary'));
+    if (!state.faqs.length) entries.append(node('p', 'Create a sourced answer, save it as a draft, then review and publish.', 'assistant-empty'));
     for (const entry of state.faqs) {
       const row = node('article', '', 'assistant-review-row');
-      row.append(node('strong', entry.question), node('p', entry.status + ' · Review by ' + entry.reviewUntil.slice(0, 10), 'secondary'), node('p', entry.answer));
+      row.append(node('strong', entry.question), node('p', entry.status + ' · Review by ' + entry.reviewUntil.slice(0, 10), 'assistant-meta'), node('p', entry.answer, 'assistant-answer'));
       const actions = node('div', '', 'actions');
       const edit = node('button', 'Edit answer'); edit.type = 'button'; edit.dataset.button = 'secondary';
       edit.addEventListener('click', () => {
@@ -201,7 +210,7 @@ export function mountAssistantAdmin({ api, requestOptions, items }) {
     }
     content.append(entries);
 
-    const sourceForm = node('form', '', 'assistant-editor');
+    const sourceForm = node('form', '', 'assistant-editor assistant-source');
     sourceForm.append(node('h3', 'Official web sources'), node('p', 'Register an exact manufacturer or official product page. Fetch its text, verify its origin and pack, then approve it. Research rechecks the page and flags changes for review.', 'secondary'));
     const url = field(sourceForm, 'Official page URL', 'url'); url.type = 'url'; url.required = true;
     const sourceProduct = productSelect(sourceForm, 'Exact product', 'product'); sourceProduct.required = true;
@@ -212,7 +221,7 @@ export function mountAssistantAdmin({ api, requestOptions, items }) {
     });
     content.append(sourceForm);
     for (const source of state.sources) {
-      const detail = node('details', '', 'assistant-review-row');
+      const detail = node('details', '', 'assistant-review-row assistant-reference');
       detail.append(node('summary', source.title + ' · ' + (source.reviewed ? 'Approved' : 'Review required')));
       const sourceLink = node('a', source.url); sourceLink.href = source.url; sourceLink.target = '_blank'; sourceLink.rel = 'noopener noreferrer';
       const preview = node('pre', source.text);

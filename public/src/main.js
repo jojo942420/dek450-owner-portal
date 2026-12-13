@@ -1,6 +1,6 @@
 import { api } from "./api.js";
 import { mountOwner } from './owner.js';
-import { mountAssistantAdmin } from './assistant-admin.js?v=action-buttons-1';
+import { mountAssistantAdmin } from './assistant-admin.js?v=workspace-type-1';
 
 
 const login = document.getElementById('login') ;
@@ -48,6 +48,29 @@ function styleDashboardActions() {
   }
 }
 
+function arrangeDashboard() {
+  const main = app.querySelector('#dashboard');
+  const nav = main?.querySelector('.owner-jumps');
+  if (!nav) return;
+  const layout = document.createElement('div');
+  const content = document.createElement('div');
+  layout.className = 'owner-layout';
+  content.className = 'owner-workspace';
+  for (const section of Array.from(main.children)) {
+    if (section !== nav) content.append(section);
+  }
+  layout.append(nav, content);
+  main.append(layout);
+}
+
+function syncSection() {
+  for (const link of app.querySelectorAll('.owner-jumps a')) {
+    if (link.hash === location.hash) link.setAttribute('aria-current', 'location');
+    else link.removeAttribute('aria-current');
+  }
+}
+window.addEventListener('hashchange', syncSection);
+
 async function openDashboard() {
   const { data } = await api.get('/api/owner/dashboard', requestOptions());
   if (!data || typeof data.markup !== 'string' || !Array.isArray(data.items)) throw new Error('Unexpected dashboard response');
@@ -57,6 +80,8 @@ async function openDashboard() {
   mountOwner(data);
   cleanupAssistant?.();
   cleanupAssistant = mountAssistantAdmin({ api, requestOptions, items: data.items });
+  arrangeDashboard();
+  syncSection();
   const signOut = document.getElementById('sign-out');
   signOut?.addEventListener('click', async () => {
     if (signOut.disabled) return;
@@ -77,11 +102,14 @@ async function openDashboard() {
   });
   login.hidden = true;
   app.hidden = false;
-  const heading = app.querySelector('h1');
+  const section = document.getElementById(location.hash.slice(1));
+  const target = section && app.contains(section) ? section : null;
+  const heading = target?.querySelector('h1, h2') || app.querySelector('h1');
   if (heading) {
     heading.tabIndex = -1;
-    heading.focus();
+    heading.focus({ preventScroll: Boolean(target) });
   }
+  target?.scrollIntoView();
 }
 
 form.addEventListener('submit', async event => {
