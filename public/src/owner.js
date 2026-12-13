@@ -265,13 +265,23 @@ export function mountOwner({ items, published }) {
   });
 
   copy.addEventListener('click', async () => {
+    if (copy.disabled || copy.getAttribute('aria-busy') === 'true') return;
+    const prepared = output.value;
+    copy.disabled = true;
+    copy.setAttribute('aria-busy', 'true');
     try {
-      await navigator.clipboard.writeText(output.value);
-      status.textContent = 'Update copied. Open the GitHub editor and replace the file contents.';
+      await navigator.clipboard.writeText(prepared);
+      if (!byId('output-label').hidden && output.value === prepared) {
+        status.textContent = 'Update copied. Open the GitHub editor and replace the file contents.';
+      }
     } catch {
+      if (byId('output-label').hidden || output.value !== prepared) return;
       output.focus();
       output.select();
       status.textContent = 'Use your device’s Copy command, then paste the update into the GitHub editor.';
+    } finally {
+      copy.removeAttribute('aria-busy');
+      copy.disabled = byId('output-label').hidden;
     }
   });
   filterRows();
