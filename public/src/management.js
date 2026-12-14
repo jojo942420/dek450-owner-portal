@@ -40,7 +40,7 @@ function productCell(name, imagePath) {
   thumbnail.setAttribute('aria-hidden', 'true');
   cell.append(thumbnail, element('span', name));
 
-  if (typeof imagePath === 'string' && /^\/?assets\/(?:[\w-]+\/)*[\w.-]+\.(?:webp|avif|png|jpe?g|gif)$/i.test(imagePath)) {
+  if (typeof imagePath === 'string' && (/^\/?assets\/(?:[\w-]+\/)*[\w.-]+\.(?:webp|avif|png|jpe?g|gif)$/i.test(imagePath) || imagePath.startsWith('https://'))) {
     const photo = element('img', undefined, 'management-product-photo');
     photo.alt = '';
     photo.width = 44;
@@ -144,6 +144,7 @@ function downloadCsv(name, rows) {
 export function mountManagement({ root, read, save, initial, onSignOut, onExpired, loadTools, switchBranch }) {
   let data = initial;
   let view = 'overview';
+  let exitProductDraft;
   let selectedBranch = data.me.role === 'branch' ? data.me.branch : 'all';
   let busy = false;
   let closed = false;
@@ -170,7 +171,7 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
     setMenuOpen(false);
     menuToggle.focus();
   });
-  const logout = withIcon(button('Sign out', onSignOut), 'log-out');
+  const logout = withIcon(button('Sign out', () => exitProductDraft ? exitProductDraft(onSignOut) : onSignOut()), 'log-out');
   logout.id = 'sign-out';
   nav.append(identity, menuToggle, menu, logout);
   const main = element('main', undefined, 'management-main');
@@ -302,6 +303,211 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
     body.append(comparison);
   }
 
+  function addProduct() {
+    const photos = [];
+    let dirty = false;
+    let reading = false;
+    const form = element('form', undefined, 'product-entry');
+    const grid = element('div', undefined, 'product-entry-grid');
+    const left = element('div');
+    const right = element('div');
+    function panel(column, title, help) {
+      const section = element('section', undefined, 'product-entry-panel');
+      section.append(element('h2', title), element('p', help));
+      column.append(section);
+      return section;
+    }
+    const details = panel(left, 'Product details', 'Fields marked * are required.');
+    function required(section, label, name, options = {}) {
+      return control(section, label + ' *', name, { ...options, required: true });
+    }
+    const name = required(details, 'Product name', 'name', { maxLength: 120 });
+    const sku = required(details, 'SKU', 'id', { maxLength: 90 });
+    sku.pattern = '[a-z0-9]+(?:-[a-z0-9]+)*';
+    sku.autocapitalize = 'none';
+    sku.spellcheck = false;
+    const help = element('small', 'Use a unique code with lowercase letters, numbers and hyphens.');
+    help.id = 'product-sku-help';
+    sku.setAttribute('aria-describedby', help.id);
+    sku.closest('label').append(help);
+    const category = required(details, 'Category', 'category', { maxLength: 80 });
+    const categories = element('datalist');
+    categories.id = 'entry-categories';
+    categories.append(...[...new Set(data.products.map(product => product.category))].sort().map(value => new Option(value)));
+    category.setAttribute('list', categories.id);
+    details.append(categories);
+    control(details, 'Description (optional)', 'description', { type: 'textarea', maxLength: 800 });
+    const pricePanel = panel(left, 'Price', 'Selling price in Ghana cedis.');
+    const price = required(pricePanel, 'Price (GH₵)', 'price', { type: 'number', min: '0.01', max: '1000000', step: '0.01' });
+    price.inputMode = 'decimal';
+    price.addEventListener('blur', () => {
+      if (price.value && price.validity.valid) price.value = Number(price.value).toFixed(2);
+    });
+    const media = panel(right, 'Product images', 'Optional. The first image becomes the storefront cover.');
+    const drop = element('div', undefined, 'product-entry-drop');
+    const picker = element('input');
+    picker.type = 'file';
+    picker.accept = 'image/jpeg,image/png,image/webp';
+    picker.multiple = true;
+    picker.hidden = true;
+    const browse = button('Browse files', () => picker.click());
+    drop.append(element('strong', 'Drag and drop images here'), browse, element('small', 'JPG, PNG or WebP · Up to 5 images · 10 MB each'), picker);
+    const uploadStatus = element('p', '', 'management-status');
+    uploadStatus.setAttribute('role', 'status');
+    const gallery = element('ol', undefined, 'product-entry-images');
+    gallery.setAttribute('aria-label', 'Product images in display order');
+    media.append(drop, uploadStatus, gallery);
+    const inventory = panel(right, 'Inventory', 'Set the price and opening stock for one branch.');
+    required(inventory, 'Branch', 'branch', { values: [['', 'Choose a branch'], ...data.branches.map(branch => [branch.id, branch.name])],
+      value: selectedBranch === 'all' ? '' : selectedBranch });
+    required(inventory, 'Stock quantity', 'quantity', { type: 'number', min: '0', max: '999999', step: '1' }).inputMode = 'numeric';
+    inventory.append(element('small', 'Use 0 for out of stock. Other branches can be set up in Products & stock.'));
+    const listing = panel(right, 'Storefront', 'Review retail eligibility before enabling online orders.');
+    control(listing, 'Visibility', 'visible', { values: [['yes', 'Shown in the store'], ['no', 'Hidden from the store']] });
+    control(listing, 'Ordering', 'online', { values: [['no', 'Catalogue only'], ['yes', 'Allow online orders']] });
+    grid.append(left, right);
+    const footer = element('div', undefined, 'product-entry-footer');
+    const feedback = element('p', '', 'management-status');
+    feedback.setAttribute('role', 'status');
+    const saveButton = element('button', 'Save product', 'management-primary');
+    saveButton.type = 'submit';
+    const closeForm = () => render(true);
+    footer.append(feedback, button('Cancel', () => exitProductDraft(closeForm)), saveButton);
+    form.append(grid, footer);
+    const close = button('×', () => exitProductDraft(closeForm), 'product-entry-close');
+    close.setAttribute('aria-label', 'Close add product');
+    heading.textContent = 'Add product';
+    headerActions.replaceChildren(close);
+    body.replaceChildren(form);
+    announce('');
+    heading.focus();
+    exitProductDraft = next => {
+      if (reading || busy) return;
+      if (!dirty) { next(); return; }
+      open('Discard changes?', 'Discard changes', content => {
+        content.append(element('p', 'Product details and photos in this draft will be lost.'), button('Keep editing', () => dialog.close()));
+      }, () => { dialog.close(); next(); });
+    };
+    form.addEventListener('input', event => {
+      dirty = true;
+      if (event.target.validity?.valid) {
+        event.target.removeAttribute('aria-invalid');
+        event.target.closest('label')?.querySelector('.product-entry-error')?.remove();
+        if (event.target === sku) sku.setAttribute('aria-describedby', help.id);
+        else event.target.removeAttribute('aria-describedby');
+      }
+    });
+    form.addEventListener('invalid', event => {
+      const field = event.target;
+      field.setAttribute('aria-invalid', 'true');
+      const label = field.closest('label');
+      if (!label) return;
+      let error = label.querySelector('.product-entry-error');
+      if (!error) {
+        error = element('small', '', 'product-entry-error');
+        error.id = 'entry-error-' + field.name;
+        label.append(error);
+      }
+      field.setAttribute('aria-describedby', [field === sku ? help.id : '', error.id].filter(Boolean).join(' '));
+      error.textContent = field === sku ? 'Enter a lowercase SKU with letters, numbers and hyphens.' : field.validationMessage;
+    }, true);
+    function showPhotos(focusIndex = -1) {
+      gallery.replaceChildren(...photos.map((photo, index) => {
+        const row = element('li');
+        const preview = element('img');
+        preview.src = 'data:image/jpeg;base64,' + photo.content;
+        preview.alt = '';
+        const meta = element('div');
+        meta.append(element('strong', photo.name), element('small', index === 0 ? 'Cover image' : 'Image ' + (index + 1)));
+        const actions = element('div', undefined, 'management-row-actions');
+        for (const [label, offset] of [['Move up', -1], ['Move down', 1], ['Remove', 0]]) {
+          const next = index + offset;
+          const action = button(label, () => {
+            if (offset) [photos[index], photos[next]] = [photos[next], photos[index]];
+            else photos.splice(index, 1);
+            dirty = true;
+            showPhotos(Math.min(next, photos.length - 1));
+            uploadStatus.textContent = offset ? photo.name + ' moved to position ' + (next + 1) + '.' : photo.name + ' removed.';
+          });
+          action.setAttribute('aria-label', label + ' image ' + (index + 1) + ': ' + photo.name);
+          action.disabled = next < 0 || next >= photos.length;
+          actions.append(action);
+        }
+        row.append(preview, meta, actions);
+        return row;
+      }));
+      if (focusIndex >= 0 || !photos.length) (gallery.children[focusIndex]?.querySelector('button:not(:disabled)') || browse).focus();
+    }
+    async function addImages(files) {
+      if (reading || busy || !files.length) return;
+      reading = true;
+      saveButton.disabled = browse.disabled = true;
+      uploadStatus.textContent = 'Preparing images…';
+      const failures = [];
+      try {
+        for (const file of files) {
+          if (photos.length >= 5) { failures.push('The five-image limit was reached.'); break; }
+          if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || !file.size || file.size > 10000000) {
+            failures.push(file.name + ': choose a JPG, PNG or WebP image up to 10 MB.');
+            continue;
+          }
+          try {
+            const bitmap = await createImageBitmap(file);
+            try {
+              const canvas = element('canvas');
+              const context = canvas.getContext('2d');
+              let content = '';
+              for (const edge of [960, 720, 480]) {
+                const scale = Math.min(1, edge / Math.max(bitmap.width, bitmap.height));
+                canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+                canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+                context.fillStyle = '#ffffff';
+                context.fillRect(0, 0, canvas.width, canvas.height);
+                context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+                content = canvas.toDataURL('image/jpeg', .78).split(',')[1];
+                if (content && content.length <= 300000) break;
+              }
+              if (!content || content.length > 300000) throw new Error('Image too large');
+              photos.push({ name: file.name, content });
+              dirty = true;
+            } finally { bitmap.close(); }
+          } catch {
+            failures.push(file.name + ': could not prepare this image. Choose another file.');
+          }
+        }
+        showPhotos();
+        uploadStatus.textContent = [photos.length + ' of 5 images selected.', ...failures].join(' ');
+        uploadStatus.dataset.error = String(failures.length > 0);
+      } finally { reading = false; saveButton.disabled = browse.disabled = false; }
+    }
+    picker.addEventListener('change', () => {
+      const files = [...picker.files];
+      picker.value = '';
+      void addImages(files);
+    });
+    drop.addEventListener('dragover', event => { event.preventDefault(); drop.classList.add('is-dragging'); });
+    drop.addEventListener('dragleave', event => { if (!drop.contains(event.relatedTarget)) drop.classList.remove('is-dragging'); });
+    drop.addEventListener('drop', event => {
+      event.preventDefault();
+      drop.classList.remove('is-dragging');
+      void addImages([...event.dataTransfer.files]);
+    });
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (reading || busy) return;
+      const fields = Object.fromEntries(new FormData(form));
+      if (!name.value.trim() || !category.value.trim()) { feedback.textContent = 'Enter a product name and category.'; (name.value.trim() ? category : name).focus(); return; }
+      feedback.textContent = 'Saving product and branch stock…';
+      const saved = await submit({ action: 'product', create: true, version: 0, id: fields.id, name: fields.name,
+        category: fields.category, description: fields.description, online: fields.online === 'yes', visible: fields.visible === 'yes',
+        initialStock: { branch: fields.branch, price: currencyField(fields.price), quantity: Number(fields.quantity) },
+        photos: photos.map(photo => photo.content),
+      }, 'Product and branch stock saved.');
+      if (!saved) { feedback.textContent = status.textContent; feedback.dataset.error = 'true'; }
+      else if (form.isConnected) closeForm();
+    });
+  }
+
   function productEditor(product) {
     open(product ? 'Edit product' : 'Add product', 'Save product', form => {
       const code = control(form, 'Product code', 'id', { value: product?.id, required: true, maxLength: 90 });
@@ -335,7 +541,7 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
     const categories = [...new Set(data.products.map(item => item.category))].sort();
     const category = control(filters, 'Category', 'category', { values: [['', 'All categories'], ...categories.map(item => [item, item])] });
     const stock = control(filters, 'Stock status', 'status', { values: [['', 'All stock statuses'], ...['In stock', 'Low stock', 'Out of stock', 'Unrecorded'].map(item => [item, item])] });
-    if (isCEO) filters.append(button('Add product', () => productEditor(), 'management-primary'));
+    if (isCEO) filters.append(button('Add product', addProduct, 'management-primary'));
     const results = element('div');
     const show = () => {
       const query = search.value.trim().toLowerCase();
@@ -630,10 +836,14 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
   }
   function render(focus = false) {
     if (closed) return;
+    exitProductDraft = undefined;
     heading.textContent = temporary ? 'Set up sign-in' : view === 'password' ? 'Change password' : actions[view];
     menu.replaceChildren();
     if (!temporary) for (const key of sections) {
-      const item = withIcon(button(actions[key], () => { setMenuOpen(false); view = key; render(true); }), sectionIcons[key]);
+      const item = withIcon(button(actions[key], () => {
+        const navigate = () => { setMenuOpen(false); view = key; render(true); };
+        if (exitProductDraft) exitProductDraft(navigate); else navigate();
+      }), sectionIcons[key]);
       if (key === view) item.setAttribute('aria-current', 'page');
       menu.append(item);
     }

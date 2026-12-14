@@ -154,7 +154,8 @@ export function retailRoutes(source: Sources) {
     'GET /api/retail/catalogue': [viaStore(async ctx => {
       const [{ revision }, payments] = await Promise.all([readCatalogueRevision(), paymentOptions()]);
       const methods = { mobileMoney: payments.paystack, directTransfer: Boolean(payments.wallet) };
-      const marker = [revision, Number(methods.mobileMoney), Number(methods.directTransfer)].join('-');
+      // Refresh expiring product photo URLs periodically even when the catalogue stays unchanged.
+      const marker = [revision, Number(methods.mobileMoney), Number(methods.directTransfer), Math.floor(Date.now() / 300000)].join('-');
       if (ctx.query?.revision === marker) return json({ unchanged: true, revision: marker });
       const { items: catalogue, branches, hidden } = await source.publicCatalogue();
       return json({ catalogue, items: catalogue.filter(item => item.online), hidden, branches, methods, revision: marker });

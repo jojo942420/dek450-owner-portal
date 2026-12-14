@@ -3,11 +3,11 @@ import { configuredSignInCode, matchesSignInCode } from './sign-in-code';
 import { enrollmentEnabled, newAuthenticator, readAuthenticator, totpStep } from './staff-mfa';
 import { randomUUID } from 'node:crypto';
 import { branchSettings, paymentReceipt, publicZones, retailRoutes, settingsTable, type BranchSettings } from './retail';
-import { db, error, json, isAppDatabaseError, type RouterContext } from '@appdeploy/sdk';
+import { db, error, json, storage, isAppDatabaseError, type RouterContext } from '@appdeploy/sdk';
 import { accountBranches, accountKey, accountsTable, branchNames, isBranch, passwordFields, samePassword, type Account, type Actor, type Branch } from './management-auth';
 
 type BaseItem = { id: string; name: string; brand?: string; pack?: string; category: string; searchText?: string; image?: string; label?: string; alt?: string; ingredients?: string[]; retailPickup?: boolean };
-export type Product = { online?: boolean; visible?: boolean; id: string; name: string; category: string; brand: string; pack: string; description: string; version: number; updatedAt?: string; by?: string };
+export type Product = { photos?: string[]; online?: boolean; visible?: boolean; id: string; name: string; category: string; brand: string; pack: string; description: string; version: number; updatedAt?: string; by?: string };
 export type Stock = { id: string; price: number | null; quantity: number | null; threshold: number; version: number; updatedAt?: string; by?: string };
 type Phase = 'received' | 'confirmed' | 'ready' | 'dispatched' | 'completed' | 'cancelled' | 'preparing' | 'transferred';
 type Line = { id: string; name: string; quantity: number; price: number };
@@ -90,6 +90,28 @@ async function getRows<T>(name: string, ids: string[]) {
   return (await Promise.all(slices.map(slice => db.get<T>(name, slice, { consistent: true })))).flat();
 }
 
+async function coverUrls(products: Product[]) {
+  const paths = [...new Set(products.flatMap(product => product.photos?.slice(0, 1) ?? []))];
+  if (!paths.length) return new Map<string, string>();
+  const results = await Promise.allSettled(Array.from({ length: Math.ceil(paths.length / 50) }, (_, index) =>
+    storage.url(paths.slice(index * 50, (index + 1) * 50))));
+  return new Map(results.flatMap(result => result.status === 'fulfilled' ? result.value.map(item => [item.path, item.url] as const) : []));
+}
+
+function productPhotos(value: unknown, id: string) {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > 5) return invalid('Choose up to five product images.');
+  return value.map(content => {
+    if (typeof content !== 'string' || content.length > 300000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(content))
+      return invalid('An image is too large or invalid. Select it again.');
+    const bytes = Buffer.from(content, 'base64');
+    if (bytes.length < 5 || bytes[0] !== 255 || bytes[1] !== 216 || bytes[2] !== 255 ||
+        bytes[bytes.length - 2] !== 255 || bytes[bytes.length - 1] !== 217)
+      return invalid('An image could not be read. Select it again.');
+    return { path: 'catalogue/' + id + '/' + randomUUID() + '.jpg', content, contentType: 'image/jpeg' };
+  });
+}
+
 export function createCatalogue(storefrontFile: (name: 'catalog.json' | 'availability.json') => Promise<unknown>) {
   let base: { items: BaseItem[]; availability: Record<string, unknown>; expires: number } | undefined;
   async function baseline() {
@@ -144,11 +166,13 @@ export function createCatalogue(storefrontFile: (name: 'catalog.json' | 'availab
       if (item.visible === false) records.delete(item.id);
       else if (baseItems.has(item.id) || item.visible === true || item.online === true) records.set(item.id, { ...item, online: item.online === true });
     }
-    const items = [...records.values()].map(({ id, name, brand, category, pack, description, online }) => {
+    const covers = await coverUrls([...records.values()]);
+    const items = [...records.values()].map(({ id, name, brand, category, pack, description, online, photos }) => {
       const baseItem = baseItems.get(id);
       const { image, label, alt, ingredients } = baseItem ?? {};
       return { id, name, brand, category, pack, description, searchText: description, online: online === true,
-        retailPickup: online === true, image, label, alt, ingredients, hasPage: Boolean(baseItem) };
+        retailPickup: online === true, image: (photos?.[0] && covers.get(photos[0])) || image,
+        label, alt, ingredients, hasPage: Boolean(baseItem) };
     });
     const ids = items.map(item => item.id);
     const branches = await Promise.all(settings.map(async settings => {
@@ -238,7 +262,11 @@ export function managementRoutes(
         actor.role === 'ceo' ? readAll<{ id: string; at: string; by: string; action: string; branch: string }>('pharmacy_management_activity', 300) : Promise.resolve({ items: [], truncated: false }),
       ]);
       const products = new Map(snapshot.items.map(item => [item.id, { ...original(item), image: item.image }]));
-      for (const item of managed.items) products.set(item.id, { ...item, image: products.get(item.id)?.image });
+      const covers = await coverUrls(managed.items);
+      for (const item of managed.items) {
+        const { photos, ...details } = item;
+        products.set(item.id, { ...details, image: (photos?.[0] && covers.get(photos[0])) || products.get(item.id)?.image });
+      }
       const sharedCode = actor.role === 'ceo' && Boolean(await configuredSignInCode().catch(() => null));
       const stockByBranch = await Promise.all(data.map(({ branch }) => getStock(branch, [...products.keys()])));
       return reply({ me, products: [...products.values()], accounts: accounts.items.map(item => accountView(item, sharedCode)),
@@ -326,13 +354,41 @@ export function managementRoutes(
         if (current !== (prior?.version || 0) || (prior && raw.create === true) || (!prior && raw.create !== true))
           return error('This product code is already used or the record has changed. Reload.', 409);
         if (!prior && (await readAll<Product>(productsTable, 430)).items.length >= 430) return error('The managed catalogue limit is 430 products.', 409);
-        const productWrite = write(productsTable, { id, version: current }, {
+        const startingBranch = raw.initialStock === undefined ? null : scoped(actor, record(raw.initialStock).branch);
+        if (startingBranch && prior) return error('Use branch stock controls to adjust existing products.', 400);
+        const stockData = record(raw.initialStock);
+        const price = startingBranch ? integer(stockData.price, 'Price', 1, 100000000) : null;
+        const quantity = startingBranch ? integer(stockData.quantity, 'Quantity', 0, 999999) : null;
+        if (prior && raw.photos !== undefined) return error('This image upload is only available when adding a product.', 400);
+        const files = productPhotos(raw.photos, id);
+        const details = {
           name: field(raw.name, 'Name', 120, true), category: field(raw.category, 'Category', 80, true),
           brand: field(raw.brand, 'Brand', 80), pack: field(raw.pack, 'Pack size', 100),
-          description: field(raw.description, 'Description', 800), online: raw.online === true, visible: typeof raw.visible === 'boolean' ? raw.visible : prior?.visible !== false, updatedAt: today(), by: actor.name,
+          description: field(raw.description, 'Description', 800), online: raw.online === true,
+          visible: typeof raw.visible === 'boolean' ? raw.visible : prior?.visible !== false, updatedAt: today(), by: actor.name,
+        };
+        if (files.length) {
+          if (!(await throttle('product-photos_' + reservedEmail, 20))) return error('Too many image uploads. Try again in 15 minutes.', 429);
+          const written = await storage.write(files);
+          if (written.length !== files.length || written.some(value => !value)) {
+            await storage.delete(files.map(file => file.path)).catch(() => {});
+            return error('Product images could not be saved. Your draft is still open. Try again.', 503);
+          }
+        }
+        const productWrite = write(productsTable, { id, version: current }, {
+          ...details, ...(files.length ? { photos: files.map(file => file.path) } : {}),
         });
-        const { operation } = await catalogueChange(id);
-        await db.transact([productWrite, audit('Product updated · ' + id, actor), operation]);
+        const stockWrites = startingBranch ? [write(table(startingBranch, 'stock'), { id, version: 0 }, {
+          price, quantity, threshold: 5, updatedAt: today(), by: actor.name,
+        })] : [];
+        try {
+          const { operation } = await catalogueChange(id);
+          await db.transact([productWrite, ...stockWrites, audit('Product updated · ' + id, actor, startingBranch ?? undefined), operation]);
+        } catch (failure) {
+          if (files.length && isAppDatabaseError(failure) && ['AppDatabaseConditionFailed', 'AppDatabaseConflict', 'AppDatabaseDuplicateId'].includes(failure.code))
+            await storage.delete(files.map(file => file.path)).catch(() => {});
+          throw failure;
+        }
         return reply({ saved: true });
       }
       if (raw.action === 'record-export' && raw.branch === 'all') {

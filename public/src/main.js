@@ -1,5 +1,5 @@
 import { api } from "./api.js";
-import { mountManagement } from './management.js?v=mobile-owner-1';
+import { mountManagement } from './management.js?v=add-product-1';
 import { mountAssistantAdmin } from './assistant-admin.js';
 
 

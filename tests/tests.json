@@ -115,7 +115,9 @@
       "order line items",
       "responsive dashboard navigation",
       "mobile inventory cards",
-      "mobile edit sheet"
+      "mobile edit sheet",
+      "add product with opening stock",
+      "product photo upload"
     ],
     "description": "Displays shelf photos next to names in the authorized workspace and keeps products without photos recognizable.",
     "setup": [
@@ -126,8 +128,9 @@
       "Open Menu, choose Products & stock, and search for the product with a storefront photo.",
       "Clear the search and find the product that has no photo.",
       "Open Edit price & stock and then close it.",
-      "Open Menu and select Orders."
+      "Open Menu and select Orders.",
+      "Using a test CEO account, open Add product, enter a unique SKU, select a test branch, set a price and quantity, and save with one sample image."
     ],
-    "expected": "Inventory shows labelled cards with thumbnails or a package icon. The edit sheet fits the phone viewport, and changing sections closes Menu without changing branch access."
+    "expected": "Inventory shows labelled cards with thumbnails or a package icon. The edit sheet fits the phone viewport, and changing sections closes Menu without changing branch access. The new test SKU appears with its cover image, price and starting stock for the selected branch."
   }
 ]
