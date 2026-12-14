@@ -34,6 +34,27 @@ function withIcon(control, icon) {
 const sectionIcons = { overview: 'grid', inventory: 'package', orders: 'clipboard', finance: 'bar-chart-2',
   history: 'activity', accounts: 'users', settings: 'settings', tools: 'globe' };
 
+function productCell(name, imagePath) {
+  const cell = element('div', undefined, 'management-product');
+  const thumbnail = withIcon(element('span', undefined, 'management-product-thumb'), 'package');
+  thumbnail.setAttribute('aria-hidden', 'true');
+  cell.append(thumbnail, element('span', name));
+
+  if (typeof imagePath === 'string' && /^\/?assets\/(?:[\w-]+\/)*[\w.-]+\.(?:webp|avif|png|jpe?g|gif)$/i.test(imagePath)) {
+    const photo = element('img', undefined, 'management-product-photo');
+    photo.alt = '';
+    photo.width = 44;
+    photo.height = 44;
+    photo.loading = 'lazy';
+    photo.decoding = 'async';
+    photo.addEventListener('load', () => thumbnail.classList.add('has-photo'), { once: true });
+    photo.addEventListener('error', () => photo.remove(), { once: true });
+    photo.src = new URL(imagePath, 'https://dek450pharm.com/').href;
+    thumbnail.append(photo);
+  }
+  return cell;
+}
+
 function control(container, label, name, options = {}) {
   const input = element(options.values ? 'select' : options.type === 'textarea' ? 'textarea' : 'input');
   if (options.values) for (const [value, caption] of options.values) input.add(new Option(caption, value));
@@ -232,9 +253,11 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
     }
     alerts.append(element('h2', 'Alerts'));
     const alertRows = [];
+    const products = new Map(data.products.map(item => [item.id, item]));
     for (const branch of records) {
       for (const row of branch.stock.filter(value => value.quantity !== null && value.quantity <= value.threshold)) {
-        alertRows.push([branch.name, data.products.find(p => p.id === row.id)?.name || row.id, badge(stockFlag(row)), String(row.quantity)]);
+        const product = products.get(row.id);
+        alertRows.push([branch.name, productCell(product?.name ?? row.id, product?.image), badge(stockFlag(row)), String(row.quantity)]);
       }
     }
     if (alertRows.length) alerts.append(table(['Branch', 'Product', 'Alert', 'Units'], alertRows));
@@ -297,7 +320,7 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
         const controls = element('div', undefined, 'management-row-actions');
         controls.append(button(isCEO ? 'Edit price & stock' : 'Edit stock', () => stockEditor(branch, item, row)));
         if (isCEO) controls.append(button('Edit details', () => productEditor(item)));
-        return [[item.name, item.category, branch.name, row.price === null ? 'Unconfirmed' : money(row.price), row.quantity ?? '—', badge(stockFlag(row)), controls]];
+        return [[productCell(item.name, item.image), item.category, branch.name, row.price === null ? 'Unconfirmed' : money(row.price), row.quantity ?? '—', badge(stockFlag(row)), controls]];
       }));
       results.replaceChildren(table(['Product', 'Category', 'Branch', 'Price', 'Quantity', 'Stock status', 'Actions'], rows));
     };
@@ -341,7 +364,9 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
     open('Order ' + order.id.slice(0, 8).toUpperCase(), '', form => {
       form.append(element('p', order.customer + (order.contact ? ' · ' + order.contact : '')),
         element('p', (order.reference || 'No request reference') + ' · ' + (order.delivery ? 'Delivery' : 'Pickup') + ' · ' + date(order.createdAt)),
-        badge(statusName(order.phase)), table(['Product', 'Units', 'Unit price'], order.lines.map(line => [line.name, String(line.quantity), money(line.price)])),
+        badge(statusName(order.phase)), table(['Product', 'Units', 'Unit price'], order.lines.map(line => [
+          productCell(line.name, data.products.find(item => item.id === line.id)?.image), String(line.quantity), money(line.price),
+        ])),
         element('p', 'Delivery ' + money(order.fee) + ' · Total ' + money(order.total)),
         element('p', order.paidAt ? 'Payment recorded · ' + order.payment + ' · ' + date(order.paidAt) : 'No payment recorded.'));
       if (order.address) form.append(element('p', 'Delivery address · ' + order.address + ' · ' + order.zone));

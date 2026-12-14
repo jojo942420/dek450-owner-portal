@@ -237,8 +237,8 @@ export function managementRoutes(
         branchSettings(),
         actor.role === 'ceo' ? readAll<{ id: string; at: string; by: string; action: string; branch: string }>('pharmacy_management_activity', 300) : Promise.resolve({ items: [], truncated: false }),
       ]);
-      const products = new Map(snapshot.items.map(item => [item.id, original(item)]));
-      for (const item of managed.items) products.set(item.id, item);
+      const products = new Map(snapshot.items.map(item => [item.id, { ...original(item), image: item.image }]));
+      for (const item of managed.items) products.set(item.id, { ...item, image: products.get(item.id)?.image });
       const sharedCode = actor.role === 'ceo' && Boolean(await configuredSignInCode().catch(() => null));
       const stockByBranch = await Promise.all(data.map(({ branch }) => getStock(branch, [...products.keys()])));
       return reply({ me, products: [...products.values()], accounts: accounts.items.map(item => accountView(item, sharedCode)),

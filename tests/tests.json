@@ -103,5 +103,25 @@
       "Open Track order without a tracking link"
     ],
     "expected": "The catalog remains visible while branch pricing and availability follow the selection. Order details are visible only with a valid tracking link. The help state explains that a private tracking link is required."
+  },
+  {
+    "name": "Show product photos in the owner dashboard",
+    "viewport": "desktop",
+    "covers": [
+      "management catalogue",
+      "product photos",
+      "stock alerts",
+      "order line items"
+    ],
+    "description": "Displays shelf photos next to names in the authorized workspace and keeps products without photos recognizable.",
+    "setup": [
+      "Use a test CEO workspace with a catalogue product that has a storefront photo and a product that has no photo."
+    ],
+    "steps": [
+      "Sign in with the test CEO email and password.",
+      "Open Products & stock and search for the product with a storefront photo.",
+      "Clear the search and find the product that has no photo."
+    ],
+    "expected": "The first product has a thumbnail next to its name. The product without a photo has a package icon and its name remains visible."
   }
 ]
