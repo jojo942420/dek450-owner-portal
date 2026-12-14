@@ -3,8 +3,11 @@ import { readFile } from 'node:fs/promises';
 
 const files = new Map([
   ['/', ['public/index.html', 'text/html; charset=utf-8']],
+  ...['grid', 'package', 'clipboard', 'bar-chart-2', 'activity', 'users', 'settings', 'globe', 'log-out'].map(name => [
+    '/src/icons/' + name + '.svg', ['public/src/icons/' + name + '.svg', 'image/svg+xml'],
+  ]),
   ['/src/owner.css', ['public/src/owner.css', 'text/css; charset=utf-8']],
-  ...['main', 'api', 'owner', 'model', 'checkout'].map(name => [
+  ...['main', 'api', 'owner', 'model', 'checkout', 'management', 'assistant-admin'].map(name => [
     '/src/' + name + '.js', ['public/src/' + name + '.js', 'text/javascript; charset=utf-8'],
   ]),
 ]);

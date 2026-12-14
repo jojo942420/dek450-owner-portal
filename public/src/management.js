@@ -1,11 +1,11 @@
 const money = value => new Intl.NumberFormat('en-GH', { style: 'currency', currency: 'GHS' }).format(value / 100);
 const date = value => new Intl.DateTimeFormat('en-GH', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Accra' }).format(new Date(value));
-const statusName = value => ({ received: 'Received', confirmed: 'Confirmed', ready: 'Ready for pickup', dispatched: 'Dispatched', completed: 'Completed', cancelled: 'Cancelled' })[value] || value;
+const statusName = value => ({ received: 'Received', confirmed: 'Confirmed', preparing: 'Preparing', ready: 'Ready', dispatched: 'Dispatched', completed: 'Completed', cancelled: 'Cancelled' })[value] || value;
 const active = order => !['completed', 'cancelled'].includes(order.phase);
 const stockFlag = row => row.quantity === null ? 'Unrecorded' : row.quantity === 0 ? 'Out of stock' : row.quantity <= row.threshold ? 'Low stock' : 'In stock';
 const filterDate = (days, value) => value && Date.parse(value) >= Date.now() - Number(days) * 86400000;
-const phases = ['received', 'confirmed', 'ready', 'dispatched', 'completed', 'cancelled'];
-const actions = { overview: 'Overview', inventory: 'Products & stock', orders: 'Orders', finance: 'Finance', history: 'Activity', accounts: 'Branch accounts', tools: 'Storefront tools' };
+const phases = ['received', 'confirmed', 'preparing', 'ready', 'dispatched', 'completed', 'cancelled'];
+const actions = { overview: 'Overview', inventory: 'Products & stock', orders: 'Orders', finance: 'Finance', history: 'Activity', accounts: 'Branch accounts', settings: 'Branch settings', tools: 'Storefront tools' };
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -24,6 +24,16 @@ function button(text, action, className) {
   node.addEventListener('click', action);
   return node;
 }
+function withIcon(control, icon) {
+  const img = element('img', undefined, 'management-icon');
+  img.src = new URL('./icons/' + icon + '.svg', import.meta.url);
+  img.alt = '';
+  control.prepend(img);
+  return control;
+}
+const sectionIcons = { overview: 'grid', inventory: 'package', orders: 'clipboard', finance: 'bar-chart-2',
+  history: 'activity', accounts: 'users', settings: 'settings', tools: 'globe' };
+
 function control(container, label, name, options = {}) {
   const input = element(options.values ? 'select' : options.type === 'textarea' ? 'textarea' : 'input');
   if (options.values) for (const [value, caption] of options.values) input.add(new Option(caption, value));
@@ -95,7 +105,7 @@ function downloadCsv(name, rows) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function mountManagement({ root, read, save, initial, onSignOut, onExpired, loadTools }) {
+export function mountManagement({ root, read, save, initial, onSignOut, onExpired, loadTools, switchBranch }) {
   let data = initial;
   let view = 'overview';
   let selectedBranch = data.me.role === 'branch' ? data.me.branch : 'all';
@@ -112,7 +122,7 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
   nav.append(identity);
   const menu = element('div', undefined, 'management-menu');
   nav.append(menu);
-  const logout = button('Sign out', onSignOut);
+  const logout = withIcon(button('Sign out', onSignOut), 'log-out');
   logout.id = 'sign-out';
   nav.append(logout);
   const main = element('main', undefined, 'management-main');
@@ -210,6 +220,16 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
     body.append(metrics([['Catalogue products', data.products.length], ['Active orders', orders.filter(active).length],
       ['Low or out of stock', low], ['Payments recorded', money(orders.filter(order => order.paidAt).reduce((sum, order) => sum + order.total, 0))]]));
     const alerts = element('section', undefined, 'management-panel');
+    const exceptions = orders.filter(order => order.cancelRequested || (order.refundRequested && !order.refundAt)
+      || order.transferRequested || (order.transferReference && !order.paidAt) || (order.paidAt && order.phase === 'cancelled' && !order.refundAt));
+    if (exceptions.length) {
+      body.append(element('h2', 'Orders needing review'), table(['Order', 'Branch', 'Reason', 'Action'], exceptions.map(order => [
+        order.reference || order.id.slice(0, 8).toUpperCase(), data.branches.find(branch => branch.id === order.branch)?.name ?? order.branch,
+        order.paidAt && order.phase === 'cancelled' ? 'Payment on cancelled order' : order.refundRequested ? 'Refund requested' :
+          order.cancelRequested ? 'Cancellation requested' : order.transferRequested ? 'Transfer requested' : 'Wallet verification pending',
+        button('View order', () => viewOrder(order)),
+      ])));
+    }
     alerts.append(element('h2', 'Alerts'));
     const alertRows = [];
     for (const branch of records) {
@@ -242,17 +262,21 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
       control(form, 'Brand', 'brand', { value: product?.brand, maxLength: 80 });
       control(form, 'Pack size', 'pack', { value: product?.pack, maxLength: 100 });
       control(form, 'Description', 'description', { type: 'textarea', value: product?.description, maxLength: 800 });
-    }, form => submit({ ...Object.fromEntries(form), action: 'product', create: !product, version: product?.version ?? 0 }, 'Product saved.'));
+      control(form, 'Storefront ordering', 'online', { values: [['no', 'Enquiries only'], ['yes', 'Allow online orders']], value: product?.online ? 'yes' : 'no' });
+      form.append(element('p', 'Enable online ordering only after confirming the product is suitable for retail checkout and the branch price and stock are correct.'));
+    }, form => submit({ ...Object.fromEntries(form), online: form.get('online') === 'yes', action: 'product', create: !product, version: product?.version ?? 0 }, 'Product saved.'));
   }
   function stockEditor(branch, product, row) {
-    open(product.name + ' · ' + branch.name, 'Save price and stock', form => {
+    open(product.name + ' · ' + branch.name, isCEO ? 'Save price and stock' : 'Save stock', form => {
       form.append(element('p', 'Leave price or quantity blank if it is unconfirmed.'));
-      control(form, 'Branch price (GH₵)', 'price', { type: 'number', min: '0.01', max: '1000000', step: '0.01', value: row.price === null ? '' : row.price / 100 });
+      const price = control(form, 'Branch price (GH₵)', 'price', { type: 'number', min: '0.01', max: '1000000', step: '0.01', value: row.price === null ? '' : row.price / 100 });
+      price.readOnly = !isCEO;
       control(form, 'Stock quantity', 'quantity', { type: 'number', min: '0', max: '999999', step: '1', value: row.quantity });
       control(form, 'Low-stock threshold', 'threshold', { type: 'number', min: '0', max: '999999', step: '1', value: row.threshold, required: true });
+      control(form, 'Reason for change', 'reason', { required: true, maxLength: 120 });
     }, form => submit({ action: 'stock', branch: branch.id, id: product.id, version: row.version,
       price: currencyField(form.get('price')), quantity: form.get('quantity') === '' ? null : Number(form.get('quantity')),
-      threshold: Number(form.get('threshold')) }, 'Branch price and stock saved.'));
+      threshold: Number(form.get('threshold')), reason: form.get('reason') }, 'Branch price and stock saved.'));
   }
   function inventory() {
     const filters = element('div', undefined, 'management-controls');
@@ -270,7 +294,7 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
         if (!item || (category.value && item.category !== category.value) || (stock.value && stockFlag(row) !== stock.value)
           || ![item.name, item.id, item.brand].join(' ').toLowerCase().includes(query)) return [];
         const controls = element('div', undefined, 'management-row-actions');
-        controls.append(button('Edit price & stock', () => stockEditor(branch, item, row)));
+        controls.append(button(isCEO ? 'Edit price & stock' : 'Edit stock', () => stockEditor(branch, item, row)));
         if (isCEO) controls.append(button('Edit details', () => productEditor(item)));
         return [[item.name, item.category, branch.name, row.price === null ? 'Unconfirmed' : money(row.price), row.quantity ?? '—', badge(stockFlag(row)), controls]];
       }));
@@ -319,21 +343,64 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
         badge(statusName(order.phase)), table(['Product', 'Units', 'Unit price'], order.lines.map(line => [line.name, String(line.quantity), money(line.price)])),
         element('p', 'Delivery ' + money(order.fee) + ' · Total ' + money(order.total)),
         element('p', order.paidAt ? 'Payment recorded · ' + order.payment + ' · ' + date(order.paidAt) : 'No payment recorded.'));
+      if (order.address) form.append(element('p', 'Delivery address · ' + order.address + ' · ' + order.zone));
+      if (order.paymentChoice) form.append(element('p', 'Payment choice · ' + ({ 'at-fulfillment': 'At pickup or delivery',
+        'mobile-money': 'Mobile money service', 'direct-transfer': 'Direct mobile money transfer' })[order.paymentChoice]));
+      if (order.paidAt && order.phase === 'cancelled') form.append(badge('Paid after cancellation · Review'));
+      if (order.transferReference) form.append(element('p', 'Customer wallet reference · ' + order.transferReference));
+      if (order.paymentReference) form.append(element('p', 'Verified reference · ' + order.paymentReference));
+      if (order.refundAt) form.append(element('p', 'Refund recorded · ' + money(order.refundAmount) + ' · ' + date(order.refundAt)));
+      if (order.cancelRequested) form.append(element('p', 'Cancellation requested · ' + order.cancelRequested));
+      if (order.refundRequested) form.append(element('p', 'Refund requested · ' + order.refundRequested));
+      if (order.transferRequested) form.append(element('p', 'Pickup transfer requested · ' + (data.branches.find(b => b.id === order.transferRequested)?.name ?? order.transferRequested)));
       const mutation = { id: order.id, branch: order.branch, version: order.version };
       const footer = element('div', undefined, 'management-controls');
+      const request = (action, title, transfer = false) => open(title, 'Send to CEO', form => {
+        if (transfer) control(form, 'Destination branch', 'destination', { values: [['klagon', 'Klagon'], ['tamale', 'Tamale']].filter(([id]) => id !== order.branch) });
+        control(form, 'Reason', 'reason', { required: true, maxLength: 120 });
+      }, form => submit({ ...mutation, action, reason: form.get('reason'), destination: form.get('destination') }, 'Request sent to CEO.'));
+      if (!isCEO && !order.paidAt && !order.cancelRequested && ['received', 'confirmed', 'preparing', 'ready'].includes(order.phase))
+        footer.append(button('Request cancellation', () => request('request-cancel', 'Request cancellation')));
+      if (!isCEO && order.paidAt && !order.refundAt && !order.refundRequested)
+        footer.append(button('Request refund', () => request('request-refund', 'Request refund')));
+      if (!isCEO && !order.delivery && order.phase === 'received' && !order.transferRequested)
+        footer.append(button('Request branch transfer', () => request('request-transfer', 'Request branch transfer', true)));
+      if (isCEO) for (const [kind, pending] of [['cancel', order.cancelRequested], ['refund', order.refundRequested], ['transfer', order.transferRequested]]) {
+        if (!pending) continue;
+        footer.append(button('Decline ' + kind + ' request', () => open('Decline ' + kind + ' request', 'Save decision', form => {
+          control(form, 'Reason', 'reason', { required: true, maxLength: 120 });
+        }, form => submit({ ...mutation, action: 'dismiss-request', kind, reason: form.get('reason') }, 'Decision recorded.'))));
+      }
+      if (isCEO && !order.delivery && order.phase === 'received')
+        footer.append(button('Transfer pickup order', () => open('Transfer pickup order', 'Transfer order', form => {
+          control(form, 'Destination branch', 'destination', { values: data.branches.filter(branch => branch.id !== order.branch).map(branch => [branch.id, branch.name]) });
+        }, form => submit({ ...mutation, action: 'transfer', destination: form.get('destination') }, 'Pickup order transferred.'))));
+      if (isCEO && order.paidAt && !order.refundAt)
+        footer.append(button('Record completed refund', () => open('Record completed refund', 'Record refund', form => {
+          form.append(element('p', 'Issue the refund through your wallet or payment provider first. Enter its confirmation details here.'));
+          control(form, 'Amount refunded (GH₵)', 'amount', { type: 'number', min: '0.01', max: String(order.total / 100), step: '0.01', required: true });
+          control(form, 'Refund confirmation reference', 'reference', { required: true, maxLength: 80 });
+        }, form => submit({ ...mutation, action: 'record-refund', amount: currencyField(form.get('amount')), reference: form.get('reference') }, 'Refund recorded.'))));
       for (const next of order.transitions) footer.append(button(statusName(next), () => {
         open('Update order to ' + statusName(next).toLowerCase(), 'Apply status', form => {
           form.append(element('p', next === 'confirmed' ? 'Confirmation deducts product quantities from branch stock.'
-            : next === 'cancelled' ? 'Cancellation releases any stock reserved for this order.' : 'Confirm that this order has reached the selected stage.'));
+            : next === 'cancelled' ? 'Check the payment records before cancelling. Cancellation releases reserved stock.' : 'Confirm that this order has reached the selected stage.'));
         }, () => submit({ ...mutation, action: 'transition', status: next }, 'Order status updated.'));
       }));
-      if (!order.paidAt && !['received', 'cancelled'].includes(order.phase)) {
+      if (!order.paidAt && !['received', 'cancelled'].includes(order.phase) && order.paymentChoice === 'direct-transfer') {
+        footer.append(button('Verify wallet transfer', () => open('Verify wallet transfer', 'Record verified payment', form => {
+          form.append(element('p', 'Find the transfer in the business wallet history and compare the actual amount and reference.'));
+          control(form, 'Amount received (GH₵)', 'amount', { type: 'number', step: '0.01', min: '0.01', required: true });
+          control(form, 'Wallet transaction reference', 'reference', { value: order.transferReference, required: true, maxLength: 80 });
+        }, form => submit({ ...mutation, action: 'verify-transfer', amount: currencyField(form.get('amount')), reference: form.get('reference') }, 'Wallet payment verified.'))));
+      }
+      if (!order.paidAt && !['received', 'cancelled'].includes(order.phase) && (!order.paymentChoice || order.paymentChoice === 'at-fulfillment')) {
         footer.append(button('Record payment', () => open('Record payment received', 'Record ' + money(order.total), form => {
           form.append(element('p', 'Confirm that the full amount was received. This records payment in the dashboard.'));
           control(form, 'Payment method', 'method', { values: ['Cash', 'Mobile money', 'Card', 'Bank transfer', 'Other'].map(item => [item, item]) });
         }, form => submit({ ...mutation, action: 'record-payment', method: form.get('method') }, 'Payment recorded.'))));
       }
-      if (order.paidAt && isCEO) {
+      if (order.paidAt && !order.refundAt && isCEO && (!order.paymentChoice || order.paymentChoice === 'at-fulfillment')) {
         footer.append(button('Correct payment record', () => open('Correct a payment record', 'Clear recorded payment', form => {
           form.append(element('p', 'This clears a mistaken entry in the dashboard. Use your payment provider or cash process for refunds.'));
           control(form, 'Reason', 'reason', { required: true, maxLength: 120 });
@@ -359,7 +426,7 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
     };
     search.addEventListener('input', show);
     phase.addEventListener('change', show);
-    body.append(element('p', 'Record incoming requests here to track fulfilment and payments. WhatsApp messages stay in WhatsApp.'), filter, results); show();
+    body.append(element('p', 'Online orders arrive here automatically. Record orders received in person or through WhatsApp with New order.'), filter, results); show();
   }
 
   function finance() {
@@ -370,7 +437,8 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
       const orders = allOrders();
       const paid = orders.filter(order => filterDate(period.value, order.paidAt));
       const completed = orders.filter(order => order.phase === 'completed' && filterDate(period.value, order.history.find(event => event.action === 'Order completed')?.at));
-      const due = orders.filter(order => ['confirmed', 'ready', 'dispatched', 'completed'].includes(order.phase) && !order.paidAt && filterDate(period.value, order.createdAt));
+      const refunds = orders.filter(order => filterDate(period.value, order.refundAt)).reduce((sum, order) => sum + order.refundAmount, 0);
+      const due = orders.filter(order => ['confirmed', 'preparing', 'ready', 'dispatched', 'completed'].includes(order.phase) && !order.paidAt && filterDate(period.value, order.createdAt));
       const amounts = group => group.reduce((sum, order) => sum + order.total, 0);
       const days = new Map();
       for (const order of paid) {
@@ -381,11 +449,20 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
       const rows = [...days].sort(([a], [b]) => b.localeCompare(a));
       const report = table(['Payment date (GMT)', 'Payments', 'Amount recorded'], rows.map(([day, [count, total]]) => [day, String(count), money(total)]));
       result.replaceChildren(metrics([['Payments recorded', money(amounts(paid))], ['Completed order value', money(amounts(completed))],
+        ['Refunds recorded', money(refunds)], ['Net recorded receipts', money(amounts(paid) - refunds)],
         ['Unpaid confirmed order value', money(amounts(due))]]),
-      element('p', 'Payment totals use the date staff recorded receipt. Completed order value uses the completion date. Unpaid order value uses the order date. Figures cover orders recorded in this dashboard.'),
+      element('p', 'Payment and refund totals use their recorded dates. Net receipts subtract refunds in the same reporting period. Completed order value uses the completion date. Unpaid order value uses the order date. Figures cover orders recorded in this dashboard.'),
       element('h2', 'Daily recorded payments'), report,
-      button('Download daily totals CSV', () => downloadCsv('dek450-daily-payments.csv', [['Date (GMT)', 'Payments', 'Amount (GHS)'],
-        ...rows.map(([day, [count, total]]) => [day, count, (total / 100).toFixed(2)])])));
+      button('Download daily totals CSV', async () => {
+        try {
+          await save({ action: 'record-export', branch: selectedBranch, period: Number(period.value) });
+          downloadCsv('dek450-daily-payments.csv', [['Date (GMT)', 'Payments', 'Amount (GHS)'],
+            ...rows.map(([day, [count, total]]) => [day, count, (total / 100).toFixed(2)])]);
+        } catch (failure) {
+          if (failure.status === 401) onExpired('Sign in again to continue.');
+          else announce('The report could not be exported. Please retry.', true);
+        }
+      }));
     };
     period.addEventListener('change', show);
     body.append(controls, result); show();
@@ -397,7 +474,7 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
       ...branch.orders.flatMap(order => order.history.map(event => ({ ...event, branch: branch.name, action: event.action + ' · ' + order.id.slice(0, 8).toUpperCase() }))),
     ]);
     if (isCEO) {
-      events.push(...data.accounts.filter(item => item.updatedAt).map(item => ({ at: item.updatedAt, by: 'CEO', action: 'Account updated · ' + item.name, branch: data.branches.find(b => b.id === item.branch)?.name || item.branch })),
+      events.push(...(data.events ?? []).filter(event => selectedBranch === 'all' || event.branch === selectedBranch), ...data.accounts.filter(item => item.updatedAt).map(item => ({ at: item.updatedAt, by: 'CEO', action: 'Account updated · ' + item.name, branch: data.branches.find(b => b.id === item.branch)?.name || item.branch })),
         ...data.products.filter(item => item.updatedAt).map(item => ({ at: item.updatedAt, by: item.by, action: 'Product details updated · ' + item.name, branch: 'Shared catalogue' })));
     }
     body.append(element('p', 'Recent order events and the latest changes to stock, products and accounts.'),
@@ -408,29 +485,58 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
       const email = control(form, 'Email address', 'email', { type: 'email', required: true, value: account?.email, maxLength: 254 });
       email.readOnly = !!account;
       control(form, 'Staff name', 'name', { required: true, value: account?.name, maxLength: 80 });
-      control(form, 'Assigned branch', 'branch', { values: data.branches.map(branch => [branch.id, branch.name]), value: account?.branch });
+      for (const branch of data.branches) {
+        const assigned = control(form, branch.name, 'branches', { type: 'checkbox', value: branch.id });
+        assigned.checked = (account?.branches ?? []).includes(branch.id);
+      }
       control(form, 'Access', 'active', { values: [['yes', 'Active'], ['no', 'Disabled']], value: account && !account.active ? 'no' : 'yes' });
-      control(form, account ? 'New temporary password (optional)' : 'Temporary password', 'password', { type: 'password', minLength: 12, maxLength: 256, required: !account });
+      control(form, account ? 'New temporary password (optional)' : 'Temporary password', 'password', { type: 'password', minLength: 15, maxLength: 256, required: !account });
       form.append(element('p', 'Share a temporary password privately with the staff member. They must change it at their next sign-in. Saving ends their current session.'));
-    }, form => submit({ ...Object.fromEntries(form), action: 'account', active: form.get('active') === 'yes', version: account?.version || 0 }, 'Branch account saved.'));
+    }, form => submit({ ...Object.fromEntries(form), action: 'account', branches: form.getAll('branches'), active: form.get('active') === 'yes', version: account?.version || 0 }, 'Branch account saved.'));
   }
   function accounts() {
     body.append(button('Create branch account', () => accountEditor(), 'management-primary'),
       table(['Name', 'Email', 'Branch', 'Access', 'Actions'], data.accounts.map(account => [
-        account.name, account.email, data.branches.find(b => b.id === account.branch)?.name || account.branch,
+        account.name, account.email, (account.branches ?? [account.branch]).map(id => data.branches.find(b => b.id === id)?.name ?? id).join(', '),
         badge(!account.active ? 'Disabled' : account.temporary ? 'Password change required' : 'Active'),
         button('Manage account', () => accountEditor(account)),
       ])));
   }
+  function settings() {
+    body.append(table(['Branch', 'Hours', 'Checkout', 'Actions'], (data.settings ?? []).map(setting => {
+      const branch = data.branches.find(item => item.id === setting.id);
+      return [branch?.name ?? setting.id, setting.hours, setting.open ? 'Open' : 'Paused',
+        button('Edit branch settings', () => open('Edit ' + (branch?.name ?? setting.id), 'Save settings', form => {
+          control(form, 'Posted hours', 'hours', { value: setting.hours, required: true, maxLength: 80 });
+          for (const [key, label] of [['open', 'Checkout'], ['pickup', 'Branch pickup'], ['delivery', 'Rider delivery']])
+            control(form, label, key, { values: [['yes', 'Enabled'], ['no', 'Disabled']], value: setting[key] ? 'yes' : 'no' });
+        }, form => submit({ action: 'branch-settings', branch: setting.id, version: setting.version,
+          hours: form.get('hours'), open: form.get('open') === 'yes', pickup: form.get('pickup') === 'yes',
+          delivery: form.get('delivery') === 'yes' }, 'Branch settings saved.')))];
+    })));
+  }
   function changePassword() {
-    body.append(element('p', temporary ? 'Set a new password to open your branch workspace.' : 'Change your branch password.'));
-    body.append(button('Set new password', () => open('Set branch password', 'Save password', form => {
-      control(form, 'New password', 'password', { type: 'password', minLength: 12, maxLength: 256, required: true });
-      control(form, 'Confirm new password', 'confirm', { type: 'password', minLength: 12, maxLength: 256, required: true });
-    }, form => {
-      if (form.get('password') !== form.get('confirm')) throw new Error('The two passwords must match.');
-      submit({ action: 'password', password: form.get('password') }, 'Password changed.');
-    }), 'management-primary'));
+    body.append(element('p', temporary ? 'Set up your authenticator and choose a new password to open the branch workspace.' : 'Change your branch password.'));
+    const start = button(temporary ? 'Set up sign-in' : 'Change password', async () => {
+      start.disabled = true;
+      try {
+        const enrollment = temporary ? await save({ action: 'enroll-mfa' }) : null;
+        open(temporary ? 'Set up secure sign-in' : 'Change branch password', 'Save password', form => {
+          if (enrollment) {
+            form.append(element('p', 'In your authenticator app, add a time-based account named Dek450 and enter this setup key. Keep the key private.'));
+            form.append(element('code', enrollment.seed));
+          } else control(form, 'Current password', 'current', { type: 'password', maxLength: 256, required: true }).autocomplete = 'current-password';
+          control(form, 'Authenticator code', 'code', { required: true, maxLength: 6 }).pattern = '[0-9]{6}';
+          control(form, 'New password', 'password', { type: 'password', minLength: 15, maxLength: 256, required: true });
+          control(form, 'Confirm new password', 'confirm', { type: 'password', minLength: 15, maxLength: 256, required: true });
+        }, form => {
+          if (form.get('password') !== form.get('confirm')) throw new Error('The two passwords must match.');
+          submit({ action: 'password', password: form.get('password'), code: form.get('code'), current: form.get('current') }, 'Password changed.');
+        });
+      } catch (failure) { announce(failure.message || 'Authenticator setup is unavailable.', true); }
+      finally { start.disabled = false; }
+    }, 'management-primary');
+    body.append(start);
   }
   let toolsReady = false;
   async function storefrontTools() {
@@ -449,10 +555,10 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
   }
   function render(focus = false) {
     if (closed) return;
-    heading.textContent = temporary ? 'Change temporary password' : actions[view];
+    heading.textContent = temporary ? 'Set up secure sign-in' : actions[view];
     menu.replaceChildren();
     if (!temporary) for (const key of sections) {
-      const item = button(actions[key], () => { view = key; render(true); });
+      const item = withIcon(button(actions[key], () => { view = key; render(true); }), sectionIcons[key]);
       if (key === view) item.setAttribute('aria-current', 'page');
       menu.append(item);
     }
@@ -467,6 +573,7 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
         scope.addEventListener('change', () => { selectedBranch = scope.value; render(); });
       } else if (!isCEO) {
         headerActions.append(element('span', data.branches[0]?.name || data.me.name));
+        if (data.me.branches?.length > 1) headerActions.append(button('Switch branch', switchBranch));
       }
       headerActions.append(button('Refresh', () => refresh().catch(failure => {
         if (failure.status === 401) onExpired('Sign in again to continue.');
@@ -477,7 +584,7 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
     if (temporary) changePassword();
     else {
       if (data.limited || selected().some(branch => branch.limited)) body.append(element('p', 'This view reached its record limit. Totals cover the records loaded.', 'management-empty'));
-      ({ overview, inventory, orders: ordersView, finance, history, accounts, tools: storefrontTools })[view]();
+      ({ overview, inventory, orders: ordersView, finance, history, accounts, settings, tools: storefrontTools })[view]();
     }
     if (focus) heading.focus();
   }

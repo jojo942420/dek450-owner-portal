@@ -11,6 +11,8 @@ import {
 import { dashboardMarkup } from './dashboard';
 import { assistantRoutes } from './assistant';
 import { branchSession, branchSignIn, revokeBranch, type Actor } from './management-auth';
+import { configuredSecret } from './retail-payments';
+import { totpStep } from './staff-mfa';
 import { managementRoutes } from './management';
 
 const OWNER = 'pkgreensupply@gmail.com';
@@ -24,7 +26,7 @@ const digest = (value: string) =>
   createHash('sha256').update(value).digest('hex');
 const label = () => 'The sign-in service is temporarily unavailable.';
 
-type Session = { tokenHash: string; expiresAt: number };
+type Session = { tokenHash: string; expiresAt: number; mfaStep?: number };
 type Attempt = { since: number; count: number };
 
 async function takeAttempt(key: string, limit: number) {
@@ -104,12 +106,12 @@ async function identify(ctx: RouterContext): Promise<Actor | null> {
 }
 
 export const handler = router({
-  ...managementRoutes(identify, storefrontFile, OWNER),
+  ...managementRoutes(identify, storefrontFile, OWNER, takeAttempt),
   ...assistantRoutes(authorized, takeAttempt),
   'GET /api/_healthcheck': [async () => json({ message: 'Success' })],
   'POST /api/owner/session': [
     async ctx => {
-      const body = ctx.body as { email?: unknown; password?: unknown } | null;
+      const body = ctx.body as { email?: unknown; password?: unknown; branch?: unknown; code?: unknown } | null;
       const { email, password } = body ?? {};
       if (
         typeof email !== 'string' ||
@@ -131,9 +133,11 @@ export const handler = router({
           : true;
         if (!fromClient) return error('Too many attempts. Try again in 15 minutes.', 429);
         if (!isOwner) {
-          const token = await branchSignIn(address, password);
+          if (!(await takeAttempt('branch_' + digest(address), 10))) return error('Too many attempts. Try again in 15 minutes.', 429);
+          const token = await branchSignIn(address, password, body?.branch, body?.code);
           return token ? privateJson({ token }) : error('Email or password is incorrect.', 401);
         }
+        if (body?.branch && body.branch !== 'ceo') return error('Sign-in details are incorrect.', 401);
         if (!(await takeAttempt('owner_global', 24)))
           return error('Too many attempts. Try again in 15 minutes.', 429);
         const expected = await secrets.readSecret('DEK450_OWNER_PASSWORD');
@@ -146,16 +150,22 @@ export const handler = router({
         ]);
         if (!timingSafeEqual(supplied, authorizedPassword))
           return error('Email or password is incorrect.', 401);
+        const ownerAuthenticator = await configuredSecret('DEK450_OWNER_TOTP');
+        const [prior] = await db.get<Session>(SESSION_TABLE, [SESSION_ID], { consistent: true });
+        const step = ownerAuthenticator ? totpStep(ownerAuthenticator.toUpperCase(), body?.code, prior?.mfaStep) : null;
+        if (ownerAuthenticator && step === null) return error('Sign-in details are incorrect.', 401);
         const token = randomBytes(32).toString('base64url');
         const [stored] = await db.tx.update(SESSION_TABLE, [
           {
             id: SESSION_ID,
+            ...(ownerAuthenticator ? { if: { mfaStep: prior?.mfaStep } } : {}),
             record: {
+              ...(step === null ? {} : { mfaStep: step }),
               tokenHash: digest(token),
               expiresAt: Date.now() + LIFETIME,
             },
           },
-        ]);
+        ], { patch: Boolean(prior) });
         if (!stored) return error(label(), 503);
         return privateJson({ token });
       } catch (failure) {

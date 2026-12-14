@@ -12,6 +12,7 @@
     ],
     "description": "Invalid credentials do not reveal inventory or assistant review controls.",
     "steps": [
+      "Select CEO · All branches from Workspace",
       "Enter visitor@example.com and SamplePassword123 in the owner sign-in form",
       "Click Sign in"
     ],
@@ -70,9 +71,29 @@
       }
     ],
     "steps": [
+      "Select CEO · All branches from Workspace",
       "Enter visitor@example.com and SamplePassword123",
       "Click Sign in"
     ],
     "expected": "A temporary-unavailability message appears, Sign in becomes available again, and review controls remain hidden."
+  },
+  {
+    "name": "Online retail order and payment controls",
+    "viewport": "mobile",
+    "covers": [
+      "public retail catalogue",
+      "branch checkout",
+      "private tracking",
+      "payment configuration",
+      "verified mobile money",
+      "order status"
+    ],
+    "description": "Verify the shop shows current branch ordering options and that order status requires a private link.",
+    "steps": [
+      "Open https://dek450pharm.com/shop/",
+      "Select Klagon and then Tamale",
+      "Open Track order without a tracking link"
+    ],
+    "expected": "The catalog remains visible while branch pricing and availability follow the selection. Order details are visible only with a valid tracking link. The help state explains that a private tracking link is required."
   }
 ]

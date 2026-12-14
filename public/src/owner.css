@@ -260,3 +260,9 @@ section[id] { scroll-margin-top: 1rem; }
   .management #sign-out { align-self: start; }
   .management-table table { min-width: 34rem; }
 }
+
+.management-icon { flex: none; width: 1.1rem; height: 1.1rem; }
+.management-nav button { display: flex; align-items: center; gap: .65rem; min-height: 44px; }
+.login-card form select { min-height: 44px; width: 100%; }
+.management-form input[type=checkbox] { width: 1.25rem; min-height: 1.25rem; justify-self: start; }
+.management :is(button, a, input, select):focus-visible { outline: 2px solid #154c34; outline-offset: 3px; }

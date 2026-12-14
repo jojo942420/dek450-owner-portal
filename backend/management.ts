@@ -1,12 +1,21 @@
+import { enrollmentEnabled, newAuthenticator, readAuthenticator, totpStep } from './staff-mfa';
+import { randomUUID } from 'node:crypto';
+import { branchSettings, paymentReceipt, retailRoutes, settingsTable } from './retail';
 import { db, error, json, isAppDatabaseError, type RouterContext } from '@appdeploy/sdk';
-import { accountKey, accountsTable, branchNames, isBranch, passwordFields, samePassword, type Account, type Actor, type Branch } from './management-auth';
+import { accountBranches, accountKey, accountsTable, branchNames, isBranch, passwordFields, samePassword, type Account, type Actor, type Branch } from './management-auth';
 
 type BaseItem = { id: string; name: string; brand?: string; pack?: string; category: string; searchText?: string };
-type Product = { id: string; name: string; category: string; brand: string; pack: string; description: string; version: number; updatedAt?: string; by?: string };
-type Stock = { id: string; price: number | null; quantity: number | null; threshold: number; version: number; updatedAt?: string; by?: string };
-type Phase = 'received' | 'confirmed' | 'ready' | 'dispatched' | 'completed' | 'cancelled';
+export type Product = { online?: boolean; id: string; name: string; category: string; brand: string; pack: string; description: string; version: number; updatedAt?: string; by?: string };
+export type Stock = { id: string; price: number | null; quantity: number | null; threshold: number; version: number; updatedAt?: string; by?: string };
+type Phase = 'received' | 'confirmed' | 'ready' | 'dispatched' | 'completed' | 'cancelled' | 'preparing' | 'transferred';
 type Line = { id: string; name: string; quantity: number; price: number };
-type Order = {
+export type Order = {
+  trackingHash?: string; paymentChoice?: 'at-fulfillment' | 'mobile-money' | 'direct-transfer';
+  address?: string; zone?: string; email?: string; transferReference?: string; paymentReference?: string;
+  transferDestination?: { number: string; name: string }; paymentStarted?: boolean; paymentUrl?: string;
+  refundAmount?: number; refundAt?: string; refundRequested?: string;
+  cancelRequested?: string; transferRequested?: Branch;
+
   id: string; branch: Branch; customer: string; contact: string; reference: string; delivery: boolean;
   fee: number; lines: Line[]; total: number; phase: Phase; createdAt: string; updatedAt: string;
   paidAt: string | null; payment: string | null; history: { action: string; at: string; by: string }[];
@@ -52,10 +61,13 @@ function ceo(actor: Actor) {
   if (actor.role !== 'ceo') invalid('This action requires CEO access.');
 }
 function transitions(order: Order): Phase[] {
+  const cancels: Phase[] = order.paidAt ? [] : ['cancelled'];
+  const canHandover = !order.paymentChoice || order.paymentChoice === 'at-fulfillment' || Boolean(order.paidAt);
   switch (order.phase) {
-    case 'received': return ['confirmed', 'cancelled'];
-    case 'confirmed': return [order.delivery ? 'dispatched' : 'ready', ...(!order.paidAt ? ['cancelled' as const] : [])];
-    case 'ready': return ['completed', ...(!order.paidAt ? ['cancelled' as const] : [])];
+    case 'received': return ['confirmed', ...cancels];
+    case 'confirmed': return ['preparing', ...cancels];
+    case 'preparing': return ['ready', ...cancels];
+    case 'ready': return [...(canHandover ? [order.delivery ? 'dispatched' as const : 'completed' as const] : []), ...cancels];
     case 'dispatched': return ['completed'];
     default: return [];
   }
@@ -74,7 +86,8 @@ async function readAll<T extends { id: string }>(name: string, max = 500) {
 export function managementRoutes(
   identify: (ctx: RouterContext) => Promise<Actor | null>,
   storefrontFile: (name: 'catalog.json' | 'availability.json') => Promise<unknown>,
-  reservedEmail: string
+  reservedEmail: string,
+  throttle: (key: string, limit: number) => Promise<boolean>
 ) {
   let base: { items: BaseItem[]; availability: Record<string, unknown>; expires: number } | undefined;
   async function baseline() {
@@ -112,8 +125,10 @@ export function managementRoutes(
       id: row.id, if: { version: row.version }, record: next,
     }], { patch: true });
   }
-  const accountView = ({ id, name, email, branch, active, temporary, version, updatedAt }: Account) =>
-    ({ id, name, email, branch, active, temporary, version, updatedAt });
+  const accountView = (account: Account) => {
+    const { id, name, email, branch, active, temporary, version, updatedAt } = account;
+    return { id, name, email, branch, branches: accountBranches(account), active, temporary: temporary || !account.authenticator, version, updatedAt };
+  };
 
   const safe = (action: (ctx: RouterContext, actor: Actor) => Promise<ReturnType<typeof json>>, allowTemporary = false) => async (ctx: RouterContext) => {
     try {
@@ -130,41 +145,73 @@ export function managementRoutes(
       return error('Could not complete the request. Please retry.', 503);
     }
   };
+  const audit = (action: string, actor: Actor, branch?: Branch) => db.tx.add('pharmacy_management_activity', [{
+    id: randomUUID(), action, branch: branch ?? 'all', by: actor.name, at: today(),
+  }]);
+  const orderView = ({ trackingHash, paymentUrl, transferDestination, ...order }: Order, actor: Actor) =>
+    ({ ...order, transitions: transitions(order).filter(phase => phase !== 'cancelled' || actor.role === 'ceo') });
   return {
+    ...retailRoutes({
+      snapshot: baseline, product: getProduct, stock: getStock, throttle,
+      products: async () => (await readAll<Product>(productsTable)).items.filter(product => product.online === true),
+      writeOrder: (order, fields) => write(table(order.branch, 'orders'), order, fields),
+    }),
     'GET /api/management': [safe(async (_ctx, actor) => {
-      const me = actor.role === 'ceo' ? actor : { role: actor.role, branch: actor.branch, name: actor.name, temporary: actor.temporary };
+      const me = actor.role === 'ceo' ? actor : { role: actor.role, branch: actor.branch, name: actor.name, temporary: actor.temporary, branches: actor.branches };
       if (actor.role === 'branch' && actor.temporary) return reply({ me });
       const allowed = actor.role === 'ceo' ? branches : [actor.branch];
-      const [snapshot, managed, accounts, data] = await Promise.all([
+      const [snapshot, managed, accounts, data, settings, events] = await Promise.all([
         baseline(), readAll<Product>(productsTable),
         actor.role === 'ceo' ? readAll<Account>(accountsTable) : Promise.resolve({ items: [], truncated: false }),
         Promise.all(allowed.map(async branch => {
           const [stock, orders] = await Promise.all([readAll<Stock>(table(branch, 'stock')), readAll<Order>(table(branch, 'orders'), 500)]);
           return { branch, stock, orders };
         })),
+        branchSettings(),
+        actor.role === 'ceo' ? readAll<{ id: string; at: string; by: string; action: string; branch: string }>('pharmacy_management_activity', 300) : Promise.resolve({ items: [], truncated: false }),
       ]);
       const products = new Map(snapshot.items.map(item => [item.id, original(item)]));
       for (const item of managed.items) products.set(item.id, item);
       return reply({ me, products: [...products.values()], accounts: accounts.items.map(accountView),
-        limited: managed.truncated || accounts.truncated,
+        settings: settings.filter(item => allowed.includes(item.id)), events: events.items,
+        limited: managed.truncated || accounts.truncated || events.truncated,
         branches: data.map(({ branch, stock, orders }) => {
           const byId = new Map(stock.items.map(item => [item.id, item]));
           return { id: branch, name: branchNames[branch], stock: [...products.keys()].map(id => byId.get(id) || baseStock(snapshot, branch, id)),
-            orders: orders.items.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map(order => ({ ...order, transitions: transitions(order) })),
+            orders: orders.items.filter(order => order.phase !== 'transferred').sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map(order => orderView(order, actor)),
             limited: orders.truncated || stock.truncated };
         }) });
     }, true)],
     'POST /api/management': [safe(async (ctx, actor) => {
       const raw = record(ctx.body);
+      if (raw.action === 'enroll-mfa') {
+        if (actor.role !== 'branch' || !actor.temporary) return error('Setup is unavailable.', 403);
+        const [account] = await db.get<Account>(accountsTable, [actor.id], { consistent: true });
+        if (!account?.active || account.sessionHash !== actor.sessionHash) return error('Sign in again.', 401);
+        if (account.pendingAuthenticator) return reply({ seed: await readAuthenticator(account.pendingAuthenticator) });
+        const { seed, encrypted } = await newAuthenticator();
+        const [saved] = await db.tx.update(accountsTable, [{ id: actor.id,
+          if: { active: true, version: actor.version, sessionHash: actor.sessionHash, pendingAuthenticator: account.pendingAuthenticator },
+          record: { pendingAuthenticator: encrypted },
+        }], { patch: true });
+        return saved ? reply({ seed }) : error('Setup changed. Retry.', 409);
+      }
       if (raw.action === 'password') {
         if (actor.role !== 'branch') return error('Use the existing CEO password management.', 403);
         const [account] = await db.get<Account>(accountsTable, [actor.id], { consistent: true });
         if (!account || typeof raw.password !== 'string') return error('Enter a new password.', 400);
-        const credential = passwordFields(raw.password);
-        if (samePassword(raw.password, account)) return error('Choose a password different from your current password.', 400);
+        if (!(await throttle('mfa_' + actor.id, 12))) return error('Too many attempts. Try again in 15 minutes.', 429);
+        const authenticator = account.pendingAuthenticator ?? account.authenticator;
+        if (!authenticator) return error('Set up your authenticator first.', 400);
+        const step = totpStep(await readAuthenticator(authenticator), raw.code, account.pendingAuthenticator ? -1 : account.mfaStep);
+        if (step === null) return error('Enter a current six-digit authenticator code.', 400);
+        if (!actor.temporary && (typeof raw.current !== 'string' || raw.current.length > 256 || !(await samePassword(raw.current, account))))
+          return error('Enter your current password.', 400);
+        const credential = await passwordFields(raw.password);
+        if (await samePassword(raw.password, account)) return error('Choose a password different from your current password.', 400);
         const [saved] = await db.tx.update(accountsTable, [{ id: actor.id,
           if: { version: actor.version, sessionHash: actor.sessionHash, active: true },
-          record: { ...credential, temporary: false, sessionExpires: 0, sessionHash: '',
+          record: { ...credential, authenticator, pendingAuthenticator: null, mfaStep: step, temporary: false, sessionExpires: 0, sessionHash: '',
             version: actor.version + 1, updatedAt: today() },
         }], { patch: true });
         return saved ? reply({ signInAgain: true }) : error('Sign in again to continue.', 401);
@@ -176,16 +223,18 @@ export function managementRoutes(
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email === reservedEmail) invalid('Choose a different, valid branch email.');
         const id = accountKey(email);
         const name = field(raw.name, 'Account name', 80, true);
-        if (!isBranch(raw.branch) || typeof raw.active !== 'boolean') invalid('Choose a branch and account status.');
+        const assigned = Array.isArray(raw.branches) ? Array.from(new Set(raw.branches.filter(isBranch))) : isBranch(raw.branch) ? [raw.branch] : [];
+        if (!assigned.length || typeof raw.active !== 'boolean') invalid('Choose a branch and account status.');
         const current = version(raw.version);
         const [prior] = await db.get<Account>(accountsTable, [id], { consistent: true });
         if (current !== (prior?.version || 0)) return error('Reload the account before saving.', 409);
         if (!prior && (await readAll<Account>(accountsTable, 100)).items.length >= 100) return error('The branch account limit is 100.', 409);
-        const credential = raw.password || !prior ? { ...passwordFields(raw.password), temporary: true } : {};
-        const result = await write(accountsTable, { id, version: current }, {
-          email, name, branch: raw.branch, active: raw.active, ...credential, updatedAt: today(), sessionExpires: 0, sessionHash: '',
+        if ((raw.password || !prior) && !(await enrollmentEnabled())) return error('Configure staff authenticator enrollment before issuing passwords.', 409);
+        const credential = raw.password || !prior ? { ...await passwordFields(raw.password), temporary: true, authenticator: null, pendingAuthenticator: null, mfaStep: -1 } : {};
+        const result = write(accountsTable, { id, version: current }, {
+          email, name, branch: assigned[0], branches: assigned, activeBranch: assigned[0], active: raw.active, ...credential, updatedAt: today(), sessionExpires: 0, sessionHash: '',
         });
-        if (!result[0]) return error('Reload the account before saving.', 409);
+        await db.transact([result, audit(prior ? 'Staff account updated' : 'Staff account created', actor, isBranch(raw.branch) ? raw.branch : undefined)]);
         return reply({ saved: true });
       }
       if (raw.action === 'product') {
@@ -196,27 +245,54 @@ export function managementRoutes(
         if (current !== (prior?.version || 0) || (prior && raw.create === true) || (!prior && raw.create !== true))
           return error('This product code is already used or the record has changed. Reload.', 409);
         if (!prior && (await readAll<Product>(productsTable, 430)).items.length >= 430) return error('The managed catalogue limit is 430 products.', 409);
-        const [saved] = await write(productsTable, { id, version: current }, {
+        const productWrite = write(productsTable, { id, version: current }, {
           name: field(raw.name, 'Name', 120, true), category: field(raw.category, 'Category', 80, true),
           brand: field(raw.brand, 'Brand', 80), pack: field(raw.pack, 'Pack size', 100),
-          description: field(raw.description, 'Description', 800), updatedAt: today(), by: actor.name,
+          description: field(raw.description, 'Description', 800), online: raw.online === true, updatedAt: today(), by: actor.name,
         });
-        return saved ? reply({ saved: true }) : error('Reload the product before saving.', 409);
+        await db.transact([productWrite, audit('Product updated · ' + id, actor)]);
+        return reply({ saved: true });
+      }
+      if (raw.action === 'record-export' && raw.branch === 'all') {
+        ceo(actor);
+        const period = integer(raw.period, 'Report period', 1, 366);
+        const [saved] = await audit('All-branch finance totals exported · ' + period + ' days', actor);
+        return saved ? reply({ saved: true }) : error('Export could not be logged.', 503);
       }
       const branch = scoped(actor, raw.branch);
       const stockTable = table(branch, 'stock');
       const ordersTable = table(branch, 'orders');
+      if (raw.action === 'record-export') {
+        const period = integer(raw.period, 'Report period', 1, 366);
+        const [saved] = await audit('Finance totals exported · ' + period + ' days', actor, branch);
+        return saved ? reply({ saved: true }) : error('Export could not be logged.', 503);
+      }
+      if (raw.action === 'branch-settings') {
+        ceo(actor);
+        const [current] = await db.get<{ id: string; version: number }>(settingsTable, [branch], { consistent: true });
+        const base = current ?? { id: branch, version: 0 };
+        if (version(raw.version) !== base.version) return error('Reload branch settings before saving.', 409);
+        if (typeof raw.open !== 'boolean' || typeof raw.pickup !== 'boolean' || typeof raw.delivery !== 'boolean')
+          return error('Choose the branch and fulfillment settings.', 400);
+        await db.transact([write(settingsTable, base, { open: raw.open, pickup: raw.pickup, delivery: raw.delivery,
+          hours: field(raw.hours, 'Business hours', 80, true) }), audit('Branch hours and fulfillment updated', actor, branch)]);
+        return reply({ saved: true });
+      }
       if (raw.action === 'stock') {
         const id = slug(raw.id);
         if (!(await getProduct(id))) return error('Product not found.', 404);
         const [row] = await getStock(branch, [id]);
         if (version(raw.version) !== row.version) return error('Stock changed. Reload before saving.', 409);
-        const [saved] = await write(stockTable, row, {
+        const price = raw.price === null ? null : integer(raw.price, 'Price', 1, 100000000);
+        if (actor.role !== 'ceo' && price !== row.price) return error('Only the CEO can change branch prices.', 403);
+        const reason = field(raw.reason, 'Adjustment reason', 120, true);
+        const stockWrite = write(stockTable, row, {
           quantity: raw.quantity === null ? null : integer(raw.quantity, 'Quantity', 0, 999999),
-          price: raw.price === null ? null : integer(raw.price, 'Price', 1, 100000000),
+          price,
           threshold: integer(raw.threshold, 'Low-stock threshold', 0, 999999), updatedAt: today(), by: actor.name,
         });
-        return saved ? reply({ saved: true }) : error('Stock changed. Reload before saving.', 409);
+        await db.transact([stockWrite, audit('Stock or price updated · ' + id + ' · ' + reason, actor, branch)]);
+        return reply({ saved: true });
       }
       const id = orderId(raw.id);
       if (raw.action === 'create-order') {
@@ -246,23 +322,96 @@ export function managementRoutes(
       if (!order || order.branch !== branch) return error('Order not found.', 404);
       if (version(raw.version) !== order.version) return error('Order changed. Reload before saving.', 409);
       const at = today();
-      if (raw.action === 'record-payment' || raw.action === 'correct-payment') {
+      if (order.phase === 'transferred') return error('This order moved to another branch.', 409);
+      if (raw.action === 'request-cancel' || raw.action === 'request-refund' || raw.action === 'request-transfer') {
+        const reason = field(raw.reason, 'Reason', 120, true);
+        const cancellation = raw.action === 'request-cancel';
+        const refund = raw.action === 'request-refund';
+        if (cancellation ? !transitions(order).includes('cancelled') : refund ? !order.paidAt || Boolean(order.refundAt)
+          : order.phase !== 'received' || order.delivery || !isBranch(raw.destination) || raw.destination === branch)
+          return error('This request is unavailable for the order.', 409);
+        const [saved] = await write(ordersTable, order, { updatedAt: at,
+          ...(cancellation ? { cancelRequested: reason } : refund ? { refundRequested: reason } : { transferRequested: raw.destination }),
+          history: [...order.history, { at, by: actor.name, action: raw.action + ' · ' + reason }].slice(-40),
+        });
+        return saved ? reply({ saved: true }) : error('Order changed. Reload before saving.', 409);
+      }
+      if (raw.action === 'dismiss-request') {
+        ceo(actor);
+        const reasons = { cancel: 'cancelRequested', refund: 'refundRequested', transfer: 'transferRequested' } as const;
+        const key = typeof raw.kind === 'string' && Object.hasOwn(reasons, raw.kind) ? reasons[raw.kind as keyof typeof reasons] : null;
+        if (!key || !order[key]) return error('This request has already been handled.', 409);
+        const reason = field(raw.reason, 'Decision reason', 120, true);
+        const [saved] = await write(ordersTable, order, { [key]: null, updatedAt: at,
+          history: [...order.history, { at, by: actor.name, action: 'Request declined · ' + reason }].slice(-40),
+        });
+        return saved ? reply({ saved: true }) : error('Order changed. Reload before saving.', 409);
+      }
+      if (raw.action === 'transfer') {
+        ceo(actor);
+        const destination = scoped(actor, raw.destination);
+        if (order.phase !== 'received' || order.paidAt || destination === branch || order.delivery || order.history.some(event => event.action.startsWith('Pickup moved to ')))
+          return error('Only unpaid pickup orders awaiting confirmation can move to another branch.', 409);
+        const target = await getStock(destination, order.lines.map(line => line.id));
+        if (target.some((row, index) => row.price !== order.lines[index].price || (row.quantity ?? 0) < order.lines[index].quantity))
+          return error('The new branch must have matching prices and enough stock. Ask the customer to reorder if the total differs.', 409);
+        const targetBranch = (await branchSettings()).find(item => item.id === destination);
+        if (!targetBranch?.open || !targetBranch.pickup) return error('Pickup is currently unavailable at that branch.', 409);
+        const events = [...order.history, { at, by: actor.name, action: 'Pickup moved to ' + branchNames[destination] }].slice(-40);
+        await db.transact([
+          write(ordersTable, order, { phase: 'transferred', updatedAt: at, history: events }),
+          db.tx.add(table(destination, 'orders'), [{ ...order, branch: destination, version: 1, updatedAt: at, history: events, transferRequested: null }]),
+          audit('Pickup order transferred · ' + order.reference, actor, branch),
+        ]);
+        return reply({ saved: true });
+      }
+      if (raw.action === 'record-refund') {
+        ceo(actor);
+        if (!order.paidAt || order.refundAt) return error('This order cannot receive a refund record.', 409);
+        const refundAmount = integer(raw.amount, 'Refund amount', 1, order.total);
+        const reference = field(raw.reference, 'Refund confirmation reference', 80, true);
+        await db.transact([
+          write(ordersTable, order, { refundAmount, refundAt: at, refundReference: reference, refundRequested: null, updatedAt: at,
+            history: [...order.history, { at, by: actor.name, action: 'Completed refund recorded' }].slice(-40) }),
+          paymentReceipt('refund', reference, order),
+          audit('Refund recorded · ' + order.reference, actor, branch),
+        ]);
+        return reply({ saved: true });
+      }
+      if (raw.action === 'record-payment' || raw.action === 'correct-payment' || raw.action === 'verify-transfer') {
         const correction = raw.action === 'correct-payment';
         if (correction) ceo(actor);
+        const transfer = raw.action === 'verify-transfer';
+        if (transfer ? order.paymentChoice !== 'direct-transfer' : (order.paymentChoice && order.paymentChoice !== 'at-fulfillment'))
+          return error('This payment must be verified through its original channel.', 409);
+        if (order.refundAt) return error('A refunded payment cannot be corrected.', 409);
         if (order.phase === 'cancelled' || order.phase === 'received' || Boolean(order.paidAt) !== correction)
           return error('Payment cannot be updated for this order.', 409);
-        const method = correction ? null : field(raw.method, 'Payment method', 40, true);
-        if (!correction && !['Cash', 'Mobile money', 'Card', 'Bank transfer', 'Other'].includes(method || '')) invalid('Choose a payment method.');
+        const method = transfer ? 'Direct mobile money transfer' : correction ? null : field(raw.method, 'Payment method', 40, true);
+        if (!correction && !transfer && !['Cash', 'Mobile money', 'Card', 'Bank transfer', 'Other'].includes(method || '')) invalid('Choose a payment method.');
         const reason = correction ? field(raw.reason, 'Correction reason', 120, true) : '';
-        const [saved] = await write(ordersTable, order, { paidAt: correction ? null : at, payment: method, updatedAt: at,
+        const reference = transfer ? field(raw.reference, 'Wallet confirmation reference', 80, true) : '';
+        if (transfer && (!/^[a-z0-9][a-z0-9 ._/-]{3,79}$/i.test(reference) ||
+            integer(raw.amount, 'Amount received', 0, order.total) !== order.total))
+          return error('Match the wallet reference and full amount before recording payment.', 409);
+        const paymentWrite = write(ordersTable, order, { paidAt: correction ? null : at, payment: method,
+          paymentReference: reference || null, updatedAt: at,
           history: [...order.history, { at, by: actor.name, action: correction ? 'Payment record corrected · ' + reason : 'Payment recorded · ' + method }].slice(-40) });
-        return saved ? reply({ saved: true }) : error('Order changed. Reload before saving.', 409);
+        if (transfer) await db.transact([paymentWrite, paymentReceipt('direct', reference, order)]);
+        else if (!(await paymentWrite)[0]) return error('Order changed. Reload before saving.', 409);
+        return reply({ saved: true });
       }
       if (raw.action !== 'transition') return error('Unknown action.', 400);
       const next = raw.status as Phase;
+      if (next === 'cancelled') ceo(actor);
       if (!transitions(order).includes(next)) return error('This status transition is unavailable.', 409);
+      if (next === 'confirmed' && order.trackingHash) {
+        const config = (await branchSettings()).find(item => item.id === branch);
+        if (!config?.open || (order.delivery ? !config.delivery : !config.pickup))
+          return error('The fulfillment method is currently paused at this branch.', 409);
+      }
       const change = next === 'confirmed' ? -1 : next === 'cancelled' && order.phase !== 'received' ? 1 : 0;
-      const orderUpdate = write(ordersTable, order, { phase: next, updatedAt: at, history: [...order.history, {
+      const orderUpdate = write(ordersTable, order, { phase: next, updatedAt: at, ...(next === 'cancelled' ? { cancelRequested: null } : {}), history: [...order.history, {
         at, by: actor.name, action: 'Order ' + next,
       }].slice(-40) });
       if (!change) {

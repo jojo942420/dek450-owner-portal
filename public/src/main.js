@@ -1,5 +1,5 @@
 import { api } from "./api.js";
-import { mountManagement } from './management.js';
+import { mountManagement } from './management.js?v=retail-ops-1';
 import { mountOwner } from './owner.js';
 import { mountAssistantAdmin } from './assistant-admin.js';
 
@@ -60,6 +60,11 @@ async function openDashboard() {
       showLogin(notice);
       form.elements.namedItem('email')?.focus();
     },
+    switchBranch: async () => {
+      try { await api.delete('/api/owner/session', requestOptions()); } catch {}
+      saveToken(''); showLogin('Select your other assigned branch and sign in.');
+      form.elements.namedItem('branch').focus();
+    },
     loadTools: async target => {
       const { data } = await api.get('/api/owner/dashboard', requestOptions());
       const parsed = new DOMParser().parseFromString(data.markup, 'text/html');
@@ -82,15 +87,16 @@ form.addEventListener('submit', async event => {
   button.disabled = true;
   message.textContent = 'Signing in…';
   try {
-    const result = await api.post('/api/owner/session', { email: data.get('email'), password: data.get('password') });
+    const result = await api.post('/api/owner/session', { email: data.get('email'), password: data.get('password'), branch: data.get('branch'), code: data.get('code') });
     if (typeof result.data?.token !== 'string') throw new Error('Sign-in did not complete');
     saveToken(result.data.token);
     password.value = '';
+    form.elements.namedItem('code').value = '';
     await openDashboard();
   } catch (error) {
     const status = failureStatus(error);
     if (status === 401) saveToken('');
-    message.textContent = status === 401 ? 'Email or password is incorrect.'
+    message.textContent = status === 401 ? 'Sign-in details are incorrect. Check your workspace, password, and authenticator code.'
       : status === 429 ? 'Too many attempts. Try again in 15 minutes.'
       : 'The dashboard is temporarily unavailable. Try again shortly.';
   } finally {

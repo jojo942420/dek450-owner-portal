@@ -1,4 +1,6 @@
-import { createHash, pbkdf2Sync, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, pbkdf2, randomBytes, timingSafeEqual } from 'node:crypto';
+import { promisify } from 'node:util';
+import { enrollmentEnabled, readAuthenticator, totpStep } from './staff-mfa';
 import { db, type RouterContext } from '@appdeploy/sdk';
 
 export const branchNames = { klagon: 'Klagon, Tema', tamale: 'Tamale' } as const;
@@ -7,33 +9,38 @@ export const isBranch = (value: unknown): value is Branch => value === 'klagon' 
 export const accountsTable = 'pharmacy_branch_accounts';
 export const accountKey = (email: string) => createHash('sha256').update(email).digest('hex');
 export type Account = {
-  id: string; email: string; name: string; branch: Branch; active: boolean;
+  id: string; email: string; name: string; branch: Branch; branches?: Branch[]; activeBranch?: Branch; active: boolean;
+  authenticator?: string; pendingAuthenticator?: string; mfaStep?: number;
   salt: string; passwordHash: string; version: number; temporary: boolean;
   sessionHash: string; sessionExpires: number; updatedAt: string;
 };
 export type Actor = { role: 'ceo'; name: string } | {
-  role: 'branch'; id: string; name: string; branch: Branch; temporary: boolean; version: number; sessionHash: string;
+  role: 'branch'; id: string; name: string; branch: Branch; branches: Branch[]; temporary: boolean; version: number; sessionHash: string;
 };
-const passwordHash = (password: string, salt: string) => pbkdf2Sync(password, salt, 600000, 32, 'sha256');
-export function passwordFields(password: unknown) {
-  if (typeof password !== 'string' || password.length < 12 || password.length > 256)
-    throw new Error('Use a password with at least 12 characters.');
+const derive = promisify(pbkdf2);
+const passwordHash = (password: string, salt: string) => derive(password, salt, 600000, 32, 'sha256');
+export const accountBranches = (account: Account) => account.branches?.length ? account.branches : [account.branch];
+export async function passwordFields(password: unknown) {
+  if (typeof password !== 'string' || password.length < 15 || password.length > 256)
+    throw new Error('Use a password with at least 15 characters.');
   const salt = randomBytes(24).toString('hex');
-  return { salt, passwordHash: passwordHash(password, salt).toString('hex') };
+  return { salt, passwordHash: (await passwordHash(password, salt)).toString('hex') };
 }
-export function samePassword(password: string, account: Account) {
-  return timingSafeEqual(passwordHash(password, account.salt), Buffer.from(account.passwordHash, 'hex'));
+export async function samePassword(password: string, account: Account) {
+  return timingSafeEqual(await passwordHash(password, account.salt), Buffer.from(account.passwordHash, 'hex'));
 }
-export async function branchSignIn(email: string, password: string) {
+export async function branchSignIn(email: string, password: string, selected: unknown, code: unknown) {
   const id = accountKey(email);
   const [account] = await db.get<Account>(accountsTable, [id], { consistent: true });
-  const supplied = passwordHash(password, account?.salt || 'unused-branch-password-check');
+  const supplied = await passwordHash(password, account?.salt || 'unused-branch-password-check');
   const expected = Buffer.from(account?.passwordHash || '0'.repeat(64), 'hex');
-  if (!timingSafeEqual(supplied, expected) || !account?.active) return null;
+  if (!timingSafeEqual(supplied, expected) || !account?.active || !isBranch(selected) || !accountBranches(account).includes(selected)) return null;
+  const step = account.temporary || !account.authenticator ? null : totpStep(await readAuthenticator(account.authenticator), code, account.mfaStep);
+  if (!account.temporary && account.authenticator && step === null) return null;
   const secret = randomBytes(32).toString('base64url');
   const [saved] = await db.tx.update(accountsTable, [{
-    id, if: { active: true, version: account.version },
-    record: { sessionHash: accountKey(secret), sessionExpires: Date.now() + 4 * 60 * 60 * 1000 },
+    id, if: { active: true, version: account.version, mfaStep: account.mfaStep },
+    record: { activeBranch: selected, ...(step === null ? {} : { mfaStep: step }), sessionHash: accountKey(secret), sessionExpires: Date.now() + 4 * 60 * 60 * 1000 },
   }], { patch: true });
   return saved ? id + '.' + secret : null;
 }
@@ -46,7 +53,11 @@ export async function branchSession(ctx: RouterContext): Promise<Extract<Actor, 
   const [, id, secret] = match;
   const [account] = await db.get<Account>(accountsTable, [id], { consistent: true });
   if (!account?.active || account.sessionExpires <= Date.now() || account.sessionHash !== accountKey(secret)) return null;
-  return { id, name: account.name, role: 'branch', branch: account.branch, temporary: account.temporary, version: account.version, sessionHash: account.sessionHash };
+  const branches = accountBranches(account);
+  const branch = account.activeBranch ?? account.branch;
+  if (!branches.includes(branch)) return null;
+  const temporary = account.temporary || (!account.authenticator && await enrollmentEnabled());
+  return { id, name: account.name, role: 'branch', branch, branches, temporary, version: account.version, sessionHash: account.sessionHash };
 }
 export async function revokeBranch(actor: Extract<Actor, { role: 'branch' }>) {
   await db.tx.update(accountsTable, [{ id: actor.id, if: { sessionHash: actor.sessionHash }, record: { sessionExpires: 0 } }], { patch: true });
