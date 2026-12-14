@@ -12,6 +12,12 @@ The static owner portal calls the existing AppDeploy backend. The public shop re
 
 Public order links expire after 30 days. Backend access and cross-branch checks apply on every protected route. Business records remain in the existing database. Set operational retention and backup policies separately, confirm the hosting provider's restore capabilities, and run a restore drill before relying on backups. No customer records or payment credentials belong in Git.
 
+## Storefront updates
+
+Save product details, branch prices, stock, hours and delivery settings in the owner dashboard. The same database supplies the storefront, product pages and assistant. Visible customer pages check for changes every 15 seconds and refresh when they regain focus. Checkout verifies the current cart before submitting and preserves order prices already recorded.
+
+New products can be shown for enquiries while online ordering and visibility are managed separately. Private staff accounts, customer data and internal notes remain in the dashboard.
+
 ## Local preview
 
 Run `node serve.mjs` from the repository root. This serves the static files and uses the configured backend URL in `public/src/api.js`.

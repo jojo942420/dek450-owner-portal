@@ -17,7 +17,7 @@ type Faq = FaqVersion & { id: string; status: string; updatedAt: string; reviewe
 type Source = { id: string; url: string; title: string; productIds: string[]; text: string; hash: string; fetchedAt: string; reviewed: boolean };
 type Gap = { id: string; topic: string; productIds: string[]; createdAt: string; status: string };
 type State = { revision: number; faqs: Faq[]; sources: Source[]; gaps: Gap[]; audit: { action: string; id: string; at: string }[] };
-type Product = { id: string; name: string; pack?: string; brand?: string; ingredients?: string[]; category: string; retailPickup: boolean };
+type Product = { id: string; name: string; pack?: string; brand?: string; ingredients?: string[]; category: string; retailPickup: boolean; hasPage?: boolean };
 const empty = (): State => ({ revision: 0, faqs: [], sources: [], gaps: [], audit: [] });
 const text = (value: unknown, max: number) => typeof value === 'string' ? value.trim().slice(0, max) : '';
 const list = (value: unknown, max = 5): string[] => Array.isArray(value)
@@ -39,16 +39,6 @@ async function storeState(previous: State, next: State) {
     id: STATE_ID, if: { revision: previous.revision }, record: { ...next, revision: previous.revision + 1 },
   }], { patch: true });
   return saved;
-}
-async function catalogue() {
-  const get = async (file: string) => {
-    const reply = await fetch(origin + '/shop/' + file, { signal: AbortSignal.timeout(4500), redirect: 'error', cache: 'no-store' });
-    if (!reply.ok) throw new Error('Catalogue unavailable');
-    return reply.json();
-  };
-  const [items, published] = await Promise.all([get('catalog.json'), get('availability.json')]);
-  if (!Array.isArray(items) || !published || typeof published !== 'object' || Array.isArray(published)) throw new Error('Invalid catalogue');
-  return { items: items as Product[], published };
 }
 function publicFaqs(state: State) {
   return state.faqs.filter(faq => faq.status === 'published' && Date.parse(faq.reviewUntil) > Date.now())
@@ -116,7 +106,9 @@ function validFaq(raw: Record<string, unknown>, items: Product[], state: State):
   }
   return value;
 }
-export function assistantRoutes(authorized: (ctx: RouterContext) => Promise<string | null>, takeAttempt: (key: string, limit: number) => Promise<boolean>) {
+export function assistantRoutes(authorized: (ctx: RouterContext) => Promise<string | null>, takeAttempt: (key: string, limit: number) => Promise<boolean>,
+  catalogue: () => Promise<{ items: Product[]; published: Record<string, unknown> }>
+) {
   const privateReply = (data: unknown) => {
     const reply = json(data);
     reply.headers['Cache-Control'] = 'no-store, private';
@@ -190,7 +182,7 @@ export function assistantRoutes(authorized: (ctx: RouterContext) => Promise<stri
           for (const item of items) {
             const facts = [item.pack, ...(item.ingredients || [])].filter(Boolean).join('; ');
             if (facts) evidence.push({ id: item.id, text: item.name + ': ' + facts,
-              url: origin + '/products/' + encodeURIComponent(item.id) + '.html', title: item.name, external: false });
+              url: origin + (item.hasPage === false ? '/shop/?product=' + encodeURIComponent(item.id) : '/products/' + encodeURIComponent(item.id) + '.html'), title: item.name, external: false });
           }
         }
         const approved = state.sources.filter(source => source.reviewed && Date.parse(source.fetchedAt) > Date.now() - 30 * 86400000 && productIds.length

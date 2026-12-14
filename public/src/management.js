@@ -5,7 +5,7 @@ const active = order => !['completed', 'cancelled'].includes(order.phase);
 const stockFlag = row => row.quantity === null ? 'Unrecorded' : row.quantity === 0 ? 'Out of stock' : row.quantity <= row.threshold ? 'Low stock' : 'In stock';
 const filterDate = (days, value) => value && Date.parse(value) >= Date.now() - Number(days) * 86400000;
 const phases = ['received', 'confirmed', 'preparing', 'ready', 'dispatched', 'completed', 'cancelled'];
-const actions = { overview: 'Overview', inventory: 'Products & stock', orders: 'Orders', finance: 'Finance', history: 'Activity', accounts: 'Branch accounts', settings: 'Branch settings', tools: 'Storefront tools' };
+const actions = { overview: 'Overview', inventory: 'Products & stock', orders: 'Orders', finance: 'Finance', history: 'Activity', accounts: 'Branch accounts', settings: 'Branch settings', tools: 'Assistant learning' };
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -262,9 +262,10 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
       control(form, 'Brand', 'brand', { value: product?.brand, maxLength: 80 });
       control(form, 'Pack size', 'pack', { value: product?.pack, maxLength: 100 });
       control(form, 'Description', 'description', { type: 'textarea', value: product?.description, maxLength: 800 });
+      control(form, 'Storefront visibility', 'visible', { values: [['yes', 'Shown in the store'], ['no', 'Hidden from the store']], value: product?.visible === false ? 'no' : 'yes' });
       control(form, 'Storefront ordering', 'online', { values: [['no', 'Enquiries only'], ['yes', 'Allow online orders']], value: product?.online ? 'yes' : 'no' });
       form.append(element('p', 'Enable online ordering only after confirming the product is suitable for retail checkout and the branch price and stock are correct.'));
-    }, form => submit({ ...Object.fromEntries(form), online: form.get('online') === 'yes', action: 'product', create: !product, version: product?.version ?? 0 }, 'Product saved.'));
+    }, form => submit({ ...Object.fromEntries(form), online: form.get('online') === 'yes', visible: form.get('visible') === 'yes', action: 'product', create: !product, version: product?.version ?? 0 }, 'Product saved. The storefront now uses this update.'));
   }
   function stockEditor(branch, product, row) {
     open(product.name + ' · ' + branch.name, isCEO ? 'Save price and stock' : 'Save stock', form => {
@@ -276,7 +277,7 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
       control(form, 'Reason for change', 'reason', { required: true, maxLength: 120 });
     }, form => submit({ action: 'stock', branch: branch.id, id: product.id, version: row.version,
       price: currencyField(form.get('price')), quantity: form.get('quantity') === '' ? null : Number(form.get('quantity')),
-      threshold: Number(form.get('threshold')), reason: form.get('reason') }, 'Branch price and stock saved.'));
+      threshold: Number(form.get('threshold')), reason: form.get('reason') }, 'Branch price and stock saved. The storefront now uses this update.'));
   }
   function inventory() {
     const filters = element('div', undefined, 'management-controls');
@@ -510,9 +511,27 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
           control(form, 'Posted hours', 'hours', { value: setting.hours, required: true, maxLength: 80 });
           for (const [key, label] of [['open', 'Checkout'], ['pickup', 'Branch pickup'], ['delivery', 'Rider delivery']])
             control(form, label, key, { values: [['yes', 'Enabled'], ['no', 'Disabled']], value: setting[key] ? 'yes' : 'no' });
-        }, form => submit({ action: 'branch-settings', branch: setting.id, version: setting.version,
-          hours: form.get('hours'), open: form.get('open') === 'yes', pickup: form.get('pickup') === 'yes',
-          delivery: form.get('delivery') === 'yes' }, 'Branch settings saved.')))];
+          const mode = control(form, 'Delivery zones', 'zoneMode', { values: [['default', 'Use default zones and rates'], ['custom', 'Use branch zones and rates']],
+            value: Array.isArray(setting.zones) ? 'custom' : 'default' });
+          const lines = control(form, 'One zone per line, followed by a vertical bar and its fee in GH₵', 'zones', { type: 'textarea', maxLength: 1400,
+            value: (setting.zones ?? []).map(([name, fee]) => name + ' | ' + (fee === null ? '' : (fee / 100).toFixed(2))).join('\n') });
+          const sync = () => {
+            lines.closest('label').hidden = mode.value !== 'custom';
+            lines.required = mode.value === 'custom';
+          };
+          mode.addEventListener('change', sync);
+          sync();
+        }, form => {
+          const zones = form.get('zoneMode') === 'default' ? null : String(form.get('zones')).split(/\r?\n/).filter(line => line.trim()).map(line => {
+            const parts = line.split('|').map(part => part.trim());
+            if (parts.length !== 2 || !parts[0] || (parts[1] && !/^\d+(?:\.\d{1,2})?$/.test(parts[1])))
+              throw new Error('Enter each zone like Klagon | 25.00. Leave the fee after the bar blank for a branch quote.');
+            return { name: parts[0], fee: currencyField(parts[1]) };
+          });
+          return submit({ action: 'branch-settings', branch: setting.id, version: setting.version, zones,
+            hours: form.get('hours'), open: form.get('open') === 'yes', pickup: form.get('pickup') === 'yes',
+            delivery: form.get('delivery') === 'yes' }, 'Branch settings saved. The storefront now uses this update.');
+        }))];
     })));
   }
   function changePassword() {
@@ -540,12 +559,12 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
   }
   let toolsReady = false;
   async function storefrontTools() {
-    body.append(element('p', 'Manage published website availability, delivery settings and assistant learning. Internal management prices and quantities are kept separately from the public catalogue.'));
+
     savedTools.hidden = false;
     if (toolsReady) return;
     savedTools.textContent = 'Loading storefront tools…';
     try {
-      await loadTools(savedTools);
+      await loadTools(savedTools, data.products);
       toolsReady = true;
     } catch (failure) {
       savedTools.textContent = '';

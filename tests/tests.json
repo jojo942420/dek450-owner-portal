@@ -25,11 +25,12 @@
       "embedded assistant",
       "catalogue retrieval",
       "delivery calculation",
-      "source links"
+      "source links",
+      "minimal assistant disclosure"
     ],
     "description": "The public assistant answers store questions with sources and uses the published delivery calculator.",
     "steps": [
-      "Open https://dek450pharm.com/#assistant",
+      "Open https://dek450pharm.com/#assistant, then expand Ask Dek450 if it is collapsed",
       "Ask What are your opening hours?",
       "Ask Delivery in Klagon"
     ],
@@ -45,7 +46,7 @@
     ],
     "description": "Personal medicine questions receive a pharmacist handoff and can be cleared.",
     "steps": [
-      "Open https://dek450pharm.com/#assistant",
+      "Open https://dek450pharm.com/#assistant, then expand Ask Dek450 if it is collapsed",
       "Ask Can I take this with my medicine?",
       "Tap Clear chat"
     ],
@@ -86,9 +87,14 @@
       "private tracking",
       "payment configuration",
       "verified mobile money",
-      "order status"
+      "order status",
+      "live catalogue revision",
+      "storefront price and stock synchronization",
+      "dashboard branch settings",
+      "basket revalidation",
+      "live product details"
     ],
-    "description": "Verify the shop shows current branch ordering options and that order status requires a private link.",
+    "description": "Verify the storefront reads the owner catalogue without a publishing action and tracks orders through private links.",
     "steps": [
       "Open https://dek450pharm.com/shop/",
       "Select Klagon and then Tamale",

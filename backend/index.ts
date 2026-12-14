@@ -13,7 +13,7 @@ import { assistantRoutes } from './assistant';
 import { branchSession, branchSignIn, revokeBranch, type Actor } from './management-auth';
 import { configuredSecret } from './retail-payments';
 import { totpStep } from './staff-mfa';
-import { managementRoutes } from './management';
+import { createCatalogue, managementRoutes } from './management';
 
 const OWNER = 'pkgreensupply@gmail.com';
 const SESSION_TABLE = 'owner_sessions';
@@ -105,9 +105,10 @@ async function identify(ctx: RouterContext): Promise<Actor | null> {
   return branchSession(ctx);
 }
 
+const catalogue = createCatalogue(storefrontFile);
 export const handler = router({
-  ...managementRoutes(identify, storefrontFile, OWNER, takeAttempt),
-  ...assistantRoutes(authorized, takeAttempt),
+  ...managementRoutes(identify, storefrontFile, OWNER, takeAttempt, catalogue),
+  ...assistantRoutes(authorized, takeAttempt, catalogue.assistantCatalogue),
   'GET /api/_healthcheck': [async () => json({ message: 'Success' })],
   'POST /api/owner/session': [
     async ctx => {

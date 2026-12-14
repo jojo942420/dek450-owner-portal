@@ -1,3 +1,4 @@
+import { readCatalogueRevision } from './catalogue-revision';
 import { timingSafeEqual } from 'node:crypto';
 import { db, error, isAppDatabaseError, json, type RouterContext, type RouterResponse } from '@appdeploy/sdk';
 import { accountKey, branchNames, isBranch, type Branch } from './management-auth';
@@ -5,7 +6,7 @@ import { quoteDelivery, zonesFor } from './checkout.js';
 import { openMobileMoney, paymentOptions, signedPaymentReference, verifiedMobileMoney } from './retail-payments';
 import type { Order, Product, Stock } from './management';
 
-export type BranchSettings = { id: Branch; pickup: boolean; delivery: boolean; open: boolean; hours: string; version: number };
+export type BranchSettings = { id: Branch; pickup: boolean; delivery: boolean; open: boolean; hours: string; version: number; zones?: [string, number | null][] | null };
 export const settingsTable = 'pharmacy_branch_settings';
 export const paymentTable = 'pharmacy_payment_references';
 export const trackingLifetime = 30 * 24 * 60 * 60 * 1000;
@@ -27,10 +28,12 @@ export async function branchSettings() {
 }
 
 export function publicZones(availability: Record<string, unknown>, settings: BranchSettings) {
+  if (!settings.open || !settings.delivery) return [];
+  if (Array.isArray(settings.zones)) return settings.zones;
   const parent = object(availability._delivery);
   const raw = object(parent[settings.id]);
   return zonesFor(settings.id, {
-    enabled: settings.open && settings.delivery && raw.enabled !== false,
+    enabled: settings.open && settings.delivery && (settings.version > 0 || raw.enabled !== false),
     areas: Array.isArray(raw.areas) ? raw.areas.filter(name => typeof name === 'string') : [],
     feePesewas: Number.isSafeInteger(raw.feePesewas) && Number(raw.feePesewas) >= 0 ? Number(raw.feePesewas) : null,
   }) as [string, number | null][];
@@ -60,7 +63,11 @@ function authorizedTracking(order: Order, token: unknown) {
 
 type Sources = {
   snapshot: () => Promise<{ availability: Record<string, unknown> }>;
-  products: () => Promise<Product[]>;
+  publicCatalogue: () => Promise<{
+    items: { id: string; name: string; brand: string; category: string; pack: string; online: boolean }[];
+    branches: { id: Branch; open: boolean; pickup: boolean; delivery: boolean; hours: string; zones: [string, number | null][]; stock: Record<string, { price: number | null; quantity: number | null }> }[];
+    hidden: string[];
+  }>;
   product: (id: string) => Promise<Product | null>;
   stock: (branch: Branch, ids: string[]) => Promise<Stock[]>;
   writeOrder: (order: Order, fields: Record<string, unknown>) => ReturnType<typeof db.tx.update> | ReturnType<typeof db.tx.add>;
@@ -144,17 +151,13 @@ export function retailRoutes(source: Sources) {
     'OPTIONS /api/retail/catalogue': [preflight],
     'OPTIONS /api/retail/order': [preflight],
     'OPTIONS /api/retail/track': [preflight],
-    'GET /api/retail/catalogue': [viaStore(async () => {
-      const [items, state, snapshot, payments] = await Promise.all([source.products(), branchSettings(), source.snapshot(), paymentOptions()]);
-      const ids = items.map(item => item.id);
-      const records = await Promise.all(state.map(async setting => {
-        const rows = ids.length ? await source.stock(setting.id, ids) : [];
-        return [{ ...setting, zones: publicZones(snapshot.availability, setting) },
-          Object.fromEntries(rows.map(row => [row.id, { price: row.price, quantity: row.quantity }]))] as const;
-      }));
-      return json({ items: items.map(({ id, name, category, brand, pack }) => ({ id, name, category, brand, pack })),
-        branches: records.map(([setting, stock]) => ({ ...setting, stock })),
-        methods: { mobileMoney: payments.paystack, directTransfer: Boolean(payments.wallet) } });
+    'GET /api/retail/catalogue': [viaStore(async ctx => {
+      const [{ revision }, payments] = await Promise.all([readCatalogueRevision(), paymentOptions()]);
+      const methods = { mobileMoney: payments.paystack, directTransfer: Boolean(payments.wallet) };
+      const marker = [revision, Number(methods.mobileMoney), Number(methods.directTransfer)].join('-');
+      if (ctx.query?.revision === marker) return json({ unchanged: true, revision: marker });
+      const { items: catalogue, branches, hidden } = await source.publicCatalogue();
+      return json({ catalogue, items: catalogue.filter(item => item.online), hidden, branches, methods, revision: marker });
     })],
     'POST /api/retail/order': [viaStore(async ctx => {
       const raw = object(ctx.body);
@@ -176,7 +179,7 @@ export function retailRoutes(source: Sources) {
         return error('Choose an available payment method.', 400);
       if (method === 'mobile-money' && !emailPattern.test(email)) return error('Enter an email address for mobile money.', 400);
       if (!Array.isArray(raw.lines) || !raw.lines.length || raw.lines.length > 12) return error('Choose up to 12 different products.', 400);
-      const input = raw.lines.map(object).map(row => ({ id: text(row.id, 90), quantity: row.quantity }));
+      const input = raw.lines.map(object).map(row => ({ id: text(row.id, 90), quantity: row.quantity, unitPrice: row.unitPrice }));
       if (new Set(input.map(line => line.id)).size !== input.length ||
           input.some(line => !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(line.id) || !Number.isInteger(line.quantity) || Number(line.quantity) < 1 || Number(line.quantity) > 10))
         return error('Check your basket quantities.', 400);
@@ -191,7 +194,8 @@ export function retailRoutes(source: Sources) {
         const product = products[i];
         const row = stock[i];
         const quantity = Number(input[i].quantity);
-        if (!product?.online || row.price === null || (row.quantity ?? 0) < quantity)
+        if (!product?.online || product.visible === false || row.price === null || (row.quantity ?? 0) < quantity ||
+            (input[i].unitPrice !== undefined && input[i].unitPrice !== row.price))
           return error('Availability changed. Refresh the store and review your basket.', 409);
         lines.push({ id: product.id, name: product.name, quantity, price: row.price });
       }

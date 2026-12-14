@@ -1,6 +1,5 @@
 import { api } from "./api.js";
-import { mountManagement } from './management.js?v=retail-ops-1';
-import { mountOwner } from './owner.js';
+import { mountManagement } from './management.js?v=instant-1';
 import { mountAssistantAdmin } from './assistant-admin.js';
 
 
@@ -65,16 +64,9 @@ async function openDashboard() {
       saveToken(''); showLogin('Select your other assigned branch and sign in.');
       form.elements.namedItem('branch').focus();
     },
-    loadTools: async target => {
-      const { data } = await api.get('/api/owner/dashboard', requestOptions());
-      const parsed = new DOMParser().parseFromString(data.markup, 'text/html');
-      const dashboard = parsed.querySelector('#dashboard');
-      if (!dashboard) throw new Error('Storefront tools unavailable');
-      dashboard.querySelector('.owner-hero')?.remove();
-      target.replaceChildren(dashboard);
-      mountOwner(data);
+    loadTools: async (target, items) => {
       cleanupAssistant?.();
-      cleanupAssistant = mountAssistantAdmin({ api, requestOptions, items: data.items });
+      cleanupAssistant = mountAssistantAdmin({ api, requestOptions, items, target });
     },
   });
   login.hidden = true;

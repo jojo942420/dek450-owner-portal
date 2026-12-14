@@ -6,23 +6,20 @@ const node = (tag, label, className) => {
 };
 const headings = { 'product-information': 'Product information', availability: 'Price or stock', delivery: 'Delivery', 'store-policy': 'Store policy', 'web-update': 'Official product update', 'unclear-question': 'Unanswered topic' };
 
-export function mountAssistantAdmin({ api, requestOptions, items }) {
-  const main = document.querySelector('#dashboard');
-  const nav = document.querySelector('.owner-jumps');
-  if (!main || main.querySelector('#assistant-knowledge')) return;
-  const link = node('a', 'Assistant learning');
-  link.href = '#assistant-knowledge';
-  nav?.append(link);
+export function mountAssistantAdmin({ api, requestOptions, items, target }) {
+  const main = target ?? document.querySelector('#dashboard');
+  if (!main) return;
+  main.querySelector('#assistant-knowledge')?.remove();
   const section = node('section', '', 'panel publish-panel assistant-admin');
   section.id = 'assistant-knowledge';
-  section.append(node('h2', 'Assistant learning'), node('p', 'Review product and store answers before publishing. Customer messages are never stored here. Personal medicine questions go to a pharmacist.', 'secondary'));
+  section.append(node('h2', 'Assistant learning'), node('p', 'Review product and store answers. Approved answers go live immediately. Personal medicine questions go to a pharmacist.', 'secondary'));
   const status = node('p', '', 'secondary');
   status.setAttribute('role', 'status');
   const refresh = node('button', 'Reload knowledge');
   refresh.type = 'button';
   const content = node('div');
   section.append(refresh, status, content);
-  main.append(section);
+  main.replaceChildren(section);
   let state;
   let active = true;
   let busy = false;

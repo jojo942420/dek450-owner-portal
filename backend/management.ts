@@ -1,11 +1,12 @@
+import { catalogueChange, readCatalogueRevision } from './catalogue-revision';
 import { enrollmentEnabled, newAuthenticator, readAuthenticator, totpStep } from './staff-mfa';
 import { randomUUID } from 'node:crypto';
-import { branchSettings, paymentReceipt, retailRoutes, settingsTable } from './retail';
+import { branchSettings, paymentReceipt, publicZones, retailRoutes, settingsTable, type BranchSettings } from './retail';
 import { db, error, json, isAppDatabaseError, type RouterContext } from '@appdeploy/sdk';
 import { accountBranches, accountKey, accountsTable, branchNames, isBranch, passwordFields, samePassword, type Account, type Actor, type Branch } from './management-auth';
 
-type BaseItem = { id: string; name: string; brand?: string; pack?: string; category: string; searchText?: string };
-export type Product = { online?: boolean; id: string; name: string; category: string; brand: string; pack: string; description: string; version: number; updatedAt?: string; by?: string };
+type BaseItem = { id: string; name: string; brand?: string; pack?: string; category: string; searchText?: string; image?: string; label?: string; alt?: string; ingredients?: string[]; retailPickup?: boolean };
+export type Product = { online?: boolean; visible?: boolean; id: string; name: string; category: string; brand: string; pack: string; description: string; version: number; updatedAt?: string; by?: string };
 export type Stock = { id: string; price: number | null; quantity: number | null; threshold: number; version: number; updatedAt?: string; by?: string };
 type Phase = 'received' | 'confirmed' | 'ready' | 'dispatched' | 'completed' | 'cancelled' | 'preparing' | 'transferred';
 type Line = { id: string; name: string; quantity: number; price: number };
@@ -83,12 +84,12 @@ async function readAll<T extends { id: string }>(name: string, max = 500) {
   return { items, truncated: Boolean(nextToken) };
 }
 
-export function managementRoutes(
-  identify: (ctx: RouterContext) => Promise<Actor | null>,
-  storefrontFile: (name: 'catalog.json' | 'availability.json') => Promise<unknown>,
-  reservedEmail: string,
-  throttle: (key: string, limit: number) => Promise<boolean>
-) {
+async function getRows<T>(name: string, ids: string[]) {
+  const slices = Array.from({ length: Math.ceil(ids.length / 400) }, (_, i) => ids.slice(i * 400, (i + 1) * 400));
+  return (await Promise.all(slices.map(slice => db.get<T>(name, slice, { consistent: true })))).flat();
+}
+
+export function createCatalogue(storefrontFile: (name: 'catalog.json' | 'availability.json') => Promise<unknown>) {
   let base: { items: BaseItem[]; availability: Record<string, unknown>; expires: number } | undefined;
   async function baseline() {
     if (base && base.expires > Date.now()) return base;
@@ -105,8 +106,9 @@ export function managementRoutes(
   async function getProduct(id: string) {
     const [saved] = await db.get<Product>(productsTable, [id], { consistent: true });
     if (saved) return saved;
-    const item = (await baseline()).items.find(entry => entry.id === id);
-    return item ? original(item) : null;
+    const snapshot = await baseline();
+    const item = snapshot.items.find(entry => entry.id === id);
+    return item ? { ...original(item), online: item.retailPickup === true && record(snapshot.availability[id]).pickup === true } : null;
   }
   function baseStock(snapshot: Awaited<ReturnType<typeof baseline>>, branch: Branch, id: string): Stock {
     const published = record(snapshot.availability[id]);
@@ -116,9 +118,73 @@ export function managementRoutes(
       quantity: typeof quantity === 'number' && Number.isInteger(quantity) && quantity >= 0 ? quantity : null, threshold: 5, version: 0 };
   }
   async function getStock(branch: Branch, ids: string[]) {
-    const [snapshot, rows] = await Promise.all([baseline(), db.get<Stock>(table(branch, 'stock'), ids, { consistent: true })]);
+    if (!ids.length) return [];
+    const [snapshot, rows] = await Promise.all([baseline(), getRows<Stock>(table(branch, 'stock'), ids)]);
     return ids.map((id, i) => rows[i] || baseStock(snapshot, branch, id));
   }
+
+  async function managedProducts() {
+    const [snapshot, revision] = await Promise.all([baseline(), readCatalogueRevision()]);
+    // Include records created before the catalogue index was introduced.
+    const legacy = (await readAll<Product>(productsTable, 450)).items.map(item => item.id);
+    const ids = [...new Set([...snapshot.items.map(item => item.id), ...legacy, ...revision.products])];
+    const items = (await getRows<Product>(productsTable, ids)).filter((item): item is Product => Boolean(item));
+    return { items, truncated: false };
+  }
+
+  async function publicCatalogue() {
+    const [snapshot, managed, settings] = await Promise.all([baseline(), managedProducts(), branchSettings()]);
+    const baseItems = new Map(snapshot.items.map(item => [item.id, item]));
+    const hidden = managed.items.filter(item => item.visible === false).map(item => item.id);
+    const records = new Map(snapshot.items.map(item => [item.id, {
+      ...original(item), online: item.retailPickup === true && record(snapshot.availability[item.id]).pickup === true,
+    }]));
+    for (const item of managed.items) {
+      if (item.visible === false) records.delete(item.id);
+      else if (baseItems.has(item.id) || item.visible === true || item.online === true) records.set(item.id, { ...item, online: item.online === true });
+    }
+    const items = [...records.values()].map(({ id, name, brand, category, pack, description, online }) => {
+      const baseItem = baseItems.get(id);
+      const { image, label, alt, ingredients } = baseItem ?? {};
+      return { id, name, brand, category, pack, description, searchText: description, online: online === true,
+        retailPickup: online === true, image, label, alt, ingredients, hasPage: Boolean(baseItem) };
+    });
+    const ids = items.map(item => item.id);
+    const branches = await Promise.all(settings.map(async settings => {
+      const rows = await getStock(settings.id, ids);
+      return { id: settings.id, open: settings.open, pickup: settings.pickup, delivery: settings.delivery,
+        hours: settings.hours, zones: publicZones(snapshot.availability, settings),
+        stock: Object.fromEntries(rows.map(row => [row.id, { price: row.price, quantity: row.quantity }])) };
+    }));
+    return { items, branches, hidden };
+  }
+
+  async function assistantCatalogue() {
+    const { items, branches } = await publicCatalogue();
+    const published = {
+      ...Object.fromEntries(items.map(item => [item.id, {
+        prices: Object.fromEntries(branches.map(branch => [branch.id, branch.stock[item.id]?.price ?? null])),
+        stock: Object.fromEntries(branches.map(branch => [branch.id, branch.stock[item.id]?.quantity ?? null])),
+        pickup: item.online,
+      }])),
+      _delivery: Object.fromEntries(branches.map(branch => [branch.id, {
+        pickup: branch.open && branch.pickup, open: branch.open, hours: branch.hours, zones: branch.zones,
+      }])),
+    };
+    return { items, published };
+  }
+
+  return { baseline, original, getProduct, baseStock, getStock, managedProducts, publicCatalogue, assistantCatalogue };
+}
+
+export function managementRoutes(
+  identify: (ctx: RouterContext) => Promise<Actor | null>,
+  storefrontFile: (name: 'catalog.json' | 'availability.json') => Promise<unknown>,
+  reservedEmail: string,
+  throttle: (key: string, limit: number) => Promise<boolean>,
+  catalogue = createCatalogue(storefrontFile)
+) {
+  const { baseline, original, getProduct, getStock, managedProducts, publicCatalogue } = catalogue;
   function write(name: string, row: { id: string; version: number }, value: Record<string, unknown>) {
     const next = { ...value, id: row.id, version: row.version + 1 };
     return row.version === 0 ? db.tx.add(name, [next]) : db.tx.update(name, [{
@@ -153,7 +219,7 @@ export function managementRoutes(
   return {
     ...retailRoutes({
       snapshot: baseline, product: getProduct, stock: getStock, throttle,
-      products: async () => (await readAll<Product>(productsTable)).items.filter(product => product.online === true),
+      publicCatalogue,
       writeOrder: (order, fields) => write(table(order.branch, 'orders'), order, fields),
     }),
     'GET /api/management': [safe(async (_ctx, actor) => {
@@ -161,25 +227,25 @@ export function managementRoutes(
       if (actor.role === 'branch' && actor.temporary) return reply({ me });
       const allowed = actor.role === 'ceo' ? branches : [actor.branch];
       const [snapshot, managed, accounts, data, settings, events] = await Promise.all([
-        baseline(), readAll<Product>(productsTable),
+        baseline(), managedProducts(),
         actor.role === 'ceo' ? readAll<Account>(accountsTable) : Promise.resolve({ items: [], truncated: false }),
         Promise.all(allowed.map(async branch => {
-          const [stock, orders] = await Promise.all([readAll<Stock>(table(branch, 'stock')), readAll<Order>(table(branch, 'orders'), 500)]);
-          return { branch, stock, orders };
+          const orders = await readAll<Order>(table(branch, 'orders'), 500);
+          return { branch, orders };
         })),
         branchSettings(),
         actor.role === 'ceo' ? readAll<{ id: string; at: string; by: string; action: string; branch: string }>('pharmacy_management_activity', 300) : Promise.resolve({ items: [], truncated: false }),
       ]);
       const products = new Map(snapshot.items.map(item => [item.id, original(item)]));
       for (const item of managed.items) products.set(item.id, item);
+      const stockByBranch = await Promise.all(data.map(({ branch }) => getStock(branch, [...products.keys()])));
       return reply({ me, products: [...products.values()], accounts: accounts.items.map(accountView),
         settings: settings.filter(item => allowed.includes(item.id)), events: events.items,
         limited: managed.truncated || accounts.truncated || events.truncated,
-        branches: data.map(({ branch, stock, orders }) => {
-          const byId = new Map(stock.items.map(item => [item.id, item]));
-          return { id: branch, name: branchNames[branch], stock: [...products.keys()].map(id => byId.get(id) || baseStock(snapshot, branch, id)),
+        branches: data.map(({ branch, orders }, index) => {
+          return { id: branch, name: branchNames[branch], stock: stockByBranch[index],
             orders: orders.items.filter(order => order.phase !== 'transferred').sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map(order => orderView(order, actor)),
-            limited: orders.truncated || stock.truncated };
+            limited: orders.truncated };
         }) });
     }, true)],
     'POST /api/management': [safe(async (ctx, actor) => {
@@ -248,9 +314,10 @@ export function managementRoutes(
         const productWrite = write(productsTable, { id, version: current }, {
           name: field(raw.name, 'Name', 120, true), category: field(raw.category, 'Category', 80, true),
           brand: field(raw.brand, 'Brand', 80), pack: field(raw.pack, 'Pack size', 100),
-          description: field(raw.description, 'Description', 800), online: raw.online === true, updatedAt: today(), by: actor.name,
+          description: field(raw.description, 'Description', 800), online: raw.online === true, visible: typeof raw.visible === 'boolean' ? raw.visible : prior?.visible !== false, updatedAt: today(), by: actor.name,
         });
-        await db.transact([productWrite, audit('Product updated · ' + id, actor)]);
+        const { operation } = await catalogueChange(id);
+        await db.transact([productWrite, audit('Product updated · ' + id, actor), operation]);
         return reply({ saved: true });
       }
       if (raw.action === 'record-export' && raw.branch === 'all') {
@@ -269,13 +336,24 @@ export function managementRoutes(
       }
       if (raw.action === 'branch-settings') {
         ceo(actor);
-        const [current] = await db.get<{ id: string; version: number }>(settingsTable, [branch], { consistent: true });
+        const [current] = await db.get<BranchSettings>(settingsTable, [branch], { consistent: true });
         const base = current ?? { id: branch, version: 0 };
         if (version(raw.version) !== base.version) return error('Reload branch settings before saving.', 409);
         if (typeof raw.open !== 'boolean' || typeof raw.pickup !== 'boolean' || typeof raw.delivery !== 'boolean')
           return error('Choose the branch and fulfillment settings.', 400);
+        let zones = current?.zones;
+        if (raw.zones === null) zones = null;
+        else if (Array.isArray(raw.zones)) {
+          if (raw.zones.length > 15) return error('Use no more than 15 delivery zones.', 400);
+          zones = raw.zones.map(value => {
+            const row = record(value);
+            return [field(row.name, 'Zone name', 75, true), row.fee === null ? null : integer(row.fee, 'Zone fee', 0, 1000000)];
+          });
+          if (new Set(zones.map(([name]) => name.toLowerCase())).size !== zones.length) return error('Use a unique name for each delivery zone.', 400);
+        }
+        const { operation } = await catalogueChange();
         await db.transact([write(settingsTable, base, { open: raw.open, pickup: raw.pickup, delivery: raw.delivery,
-          hours: field(raw.hours, 'Business hours', 80, true) }), audit('Branch hours and fulfillment updated', actor, branch)]);
+          hours: field(raw.hours, 'Business hours', 80, true), ...(zones === undefined ? {} : { zones }) }), audit('Branch hours and fulfillment updated', actor, branch), operation]);
         return reply({ saved: true });
       }
       if (raw.action === 'stock') {
@@ -291,7 +369,8 @@ export function managementRoutes(
           price,
           threshold: integer(raw.threshold, 'Low-stock threshold', 0, 999999), updatedAt: today(), by: actor.name,
         });
-        await db.transact([stockWrite, audit('Stock or price updated · ' + id + ' · ' + reason, actor, branch)]);
+        const { operation } = await catalogueChange();
+        await db.transact([stockWrite, audit('Stock or price updated · ' + id + ' · ' + reason, actor, branch), operation]);
         return reply({ saved: true });
       }
       const id = orderId(raw.id);
@@ -425,7 +504,8 @@ export function managementRoutes(
         const quantity = row.quantity + change * order.lines[index].quantity;
         return write(stockTable, row, { ...row, quantity, updatedAt: at, by: actor.name });
       });
-      await db.transact([orderUpdate, ...adjustments]);
+      const { operation } = await catalogueChange();
+      await db.transact([orderUpdate, ...adjustments, operation]);
       return reply({ saved: true });
     }, true)],
   };
