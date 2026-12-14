@@ -213,6 +213,7 @@ section[id] { scroll-margin-top: 1rem; }
 .management-brand strong { font-size: 1.23rem; letter-spacing: -.03em; }
 .management-brand small { color: #d6e8db; }
 .management-menu { display: grid; gap: .35rem; }
+.management-nav .management-menu-toggle, .management-cell-label { display: none; }
 .management-menu button, .management #sign-out { background: transparent; color: #fff; border-color: #ffffff32; text-align: left; min-height: 44px; }
 .management-menu button[aria-current], .management-menu button:hover { background: #ffffff24; }
 .management #sign-out { margin-top: auto; }
@@ -277,16 +278,159 @@ section[id] { scroll-margin-top: 1rem; }
 .management-form > button { justify-self: start; }
 .management #dashboard { width: 100%; padding-inline-start: 0; }
 .management #dashboard .owner-jumps { position: static; width: auto; flex-direction: row; margin-bottom: 1rem; }
-@media (max-width: 850px) {
-  .management { grid-template-columns: minmax(0, 1fr); }
-  .management-nav { gap: .65rem; }
-  .management-menu { display: flex; flex-wrap: wrap; }
-  .management #sign-out { align-self: start; }
-  .management-table table { min-width: 34rem; }
-}
-
 .management-icon { flex: none; width: 1.1rem; height: 1.1rem; }
 .management-nav button { display: flex; align-items: center; gap: .65rem; min-height: 44px; }
 .login-card form select { min-height: 44px; width: 100%; }
 .management-form input[type=checkbox] { width: 1.25rem; min-height: 1.25rem; justify-self: start; }
 .management :is(button, a, input, select):focus-visible { outline: 2px solid #154c34; outline-offset: 3px; }
+.management-nav button:focus-visible { outline-color: #fff; }
+
+@media (max-width: 850px) {
+  .management { grid-template-columns: minmax(0, 1fr); }
+  .management-table table { min-width: 34rem; }
+  .management-nav {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 2;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: .55rem;
+    padding: max(.55rem, env(safe-area-inset-top)) max(.7rem, env(safe-area-inset-right)) .55rem max(.7rem, env(safe-area-inset-left));
+    box-shadow: 0 3px 12px #15362616;
+  }
+  .management-brand { gap: 0; padding: 0; line-height: 1.25; }
+  .management-brand strong { font-size: 1.05rem; }
+  .management-brand small { font-size: .75rem; }
+  .management-nav .management-menu-toggle, .management #sign-out {
+    grid-row: 1;
+    justify-content: center;
+    gap: .3rem;
+    min-width: 44px;
+    min-height: 44px;
+    margin: 0;
+    padding: .4rem .6rem;
+    border-color: #ffffff59;
+    background: transparent;
+    color: #fff;
+    font-size: .81rem;
+    white-space: nowrap;
+  }
+  .management-nav .management-menu-toggle { display: flex; grid-column: 2; }
+  .management-nav .management-menu-toggle[aria-expanded="true"] { background: #ffffff24; }
+  .management #sign-out { grid-column: 3; }
+  .management #sign-out .management-icon { width: .9rem; height: .9rem; }
+  .management-menu { display: none; grid-column: 1 / -1; grid-row: 2; }
+  .management-nav[data-menu-open] .management-menu {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: .35rem;
+    max-height: 44dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: .3rem;
+  }
+  .management-menu button { gap: .45rem; padding: .45rem .55rem; font-size: .85rem; line-height: 1.2; }
+  .management-menu button[aria-current] { border-color: #a7d0b4; }
+  .management-main { padding-bottom: max(1.5rem, env(safe-area-inset-bottom)); }
+  .management-header h1 { scroll-margin-block-start: calc(5rem + env(safe-area-inset-top)); }
+}
+
+@media (max-width: 700px) {
+  #login {
+    min-height: 100svh;
+    align-content: start;
+    padding: max(.75rem, env(safe-area-inset-top)) max(.75rem, env(safe-area-inset-right)) max(1rem, env(safe-area-inset-bottom)) max(.75rem, env(safe-area-inset-left));
+  }
+  #login::before { min-height: clamp(3.75rem, 17vw, 6.5rem); background-position: 60% 61%; }
+  #login .login-card { padding: clamp(1rem, 4.5vw, 1.55rem); }
+  #login .login-card h1 { font-size: clamp(1.7rem, 6.4vw, 2.3rem); }
+  #login .login-card form { gap: .65rem; }
+  #login .login-card > a { display: inline-flex; align-items: center; min-height: 44px; margin-block-start: .15rem; }
+  #login .login-card :is(input, select), .management :is(input, select, textarea) { font-size: 16px; }
+  .management-main {
+    padding-inline: max(.75rem, env(safe-area-inset-left)) max(.75rem, env(safe-area-inset-right));
+  }
+  .management-header { display: grid; gap: .7rem; }
+  .management-header h1 { font-size: clamp(1.5rem, 6vw, 2rem); }
+  .management-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; align-items: end; }
+  .management-controls label { min-width: 0; }
+  .management-controls label:has(input[type="search"]), .management-body .management-controls > .management-primary { grid-column: 1 / -1; }
+  .management-controls > button, .management-row-actions > button { min-height: 44px; }
+  .management-status:empty { min-height: 0; margin: 0; }
+  .management-body { gap: .8rem; margin-block-start: .85rem; }
+  .management-body > * { min-width: 0; }
+  .management-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+  .management-card { padding: .65rem .75rem; align-content: space-between; }
+  .management-card span { font-size: .78rem; }
+  .management-card strong { font-size: clamp(1.05rem, 4.5vw, 1.5rem); overflow-wrap: anywhere; }
+  .management-panel { padding: .7rem; }
+
+  .management-table { overflow: visible; border: 0; background: transparent; }
+  .management-table :is(table, tbody) { display: block; min-width: 0; }
+  .management-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .management-table tbody { display: grid; gap: .6rem; }
+  .management-table tbody tr {
+    display: grid;
+    padding: .55rem .7rem;
+    border: 1px solid var(--mg-border);
+    border-radius: .65rem;
+    background: #fff;
+  }
+  .management-table tbody td {
+    display: grid;
+    grid-template-columns: minmax(0, 5.5rem) minmax(0, 1fr);
+    align-items: center;
+    gap: .45rem;
+    min-width: 0;
+    padding: .3rem 0;
+    border: 0;
+    line-height: 1.35;
+  }
+  .management-cell-label { display: block; color: var(--mg-muted); font-size: .76rem; font-weight: 650; }
+  .management-cell-value { min-width: 0; overflow-wrap: anywhere; }
+  .management-table tbody tr > td:first-child {
+    display: block;
+    margin-block-end: .18rem;
+    padding-block: .2rem .48rem;
+    border-bottom: 1px solid #edf0e9;
+    color: #12452f;
+    font-weight: 750;
+  }
+  .management-table tbody td:is(:first-child, :has(button)) > .management-cell-label { display: none; }
+  .management-table tbody td:has(button) { display: block; }
+  .management-table .management-row-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); gap: .35rem; }
+  .management-table button { width: 100%; min-height: 44px; white-space: normal; }
+  .management-product { min-width: 0; }
+  .management-badge { max-width: 100%; white-space: normal; }
+
+  .management-dialog {
+    inset: auto 0 0;
+    width: 100%;
+    max-width: none;
+    max-height: 92dvh;
+    margin: 0;
+    padding: 0;
+    border-radius: .95rem .95rem 0 0;
+    overscroll-behavior: contain;
+    scroll-padding-block-start: 4.25rem;
+  }
+  .management-dialog-head {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 1;
+    align-items: center;
+    margin: 0;
+    padding: .65rem max(.85rem, env(safe-area-inset-right)) .65rem max(.85rem, env(safe-area-inset-left));
+    border-bottom: 1px solid var(--mg-border);
+    background: #fff;
+  }
+  .management-dialog-head h2 { margin: 0; font-size: 1.15rem; overflow-wrap: anywhere; }
+  .management-dialog-head button { flex: none; }
+  .management-form {
+    padding: .8rem max(.85rem, env(safe-area-inset-right)) max(1rem, env(safe-area-inset-bottom)) max(.85rem, env(safe-area-inset-left));
+    overflow-wrap: anywhere;
+  }
+  .management-form > button { justify-self: stretch; }
+  .management-form label:has(input[type="checkbox"]) { display: flex; align-items: center; gap: .55rem; min-height: 44px; }
+}

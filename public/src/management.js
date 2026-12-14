@@ -78,19 +78,34 @@ function table(headers, rows) {
   const scroll = element('div', undefined, 'management-table');
   const grid = element('table');
   const header = element('tr');
+  grid.setAttribute('role', 'table');
+  header.setAttribute('role', 'row');
   for (const label of headers) {
-    const cell = element('th', label); cell.scope = 'col'; header.append(cell);
+    const cell = element('th', label);
+    cell.scope = 'col';
+    cell.setAttribute('role', 'columnheader');
+    header.append(cell);
   }
-  grid.append(element('thead')); grid.tHead.append(header);
+  const head = element('thead');
+  head.setAttribute('role', 'rowgroup');
+  head.append(header);
+  grid.append(head);
   const body = element('tbody');
+  body.setAttribute('role', 'rowgroup');
   for (const values of rows) {
     const row = element('tr');
-    for (const value of values) {
+    row.setAttribute('role', 'row');
+    values.forEach((value, index) => {
       const cell = element('td');
-      if (value instanceof Node) cell.append(value);
-      else cell.textContent = value;
+      cell.setAttribute('role', 'cell');
+      const label = element('span', headers[index], 'management-cell-label');
+      label.setAttribute('aria-hidden', 'true');
+      const content = element('div', undefined, 'management-cell-value');
+      if (value instanceof Node) content.append(value);
+      else content.textContent = value;
+      cell.append(label, content);
       row.append(cell);
-    }
+    });
     body.append(row);
   }
   grid.append(body);
@@ -140,12 +155,24 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
   nav.setAttribute('aria-label', 'Management sections');
   const identity = element('div', undefined, 'management-brand');
   identity.append(element('strong', 'Dek450 Pharm'), element('small', isCEO ? 'CEO workspace' : 'Branch workspace'));
-  nav.append(identity);
   const menu = element('div', undefined, 'management-menu');
-  nav.append(menu);
+  menu.id = 'management-sections';
+  const menuToggle = button('Menu', () => setMenuOpen(menuToggle.getAttribute('aria-expanded') !== 'true'), 'management-menu-toggle');
+  menuToggle.setAttribute('aria-controls', menu.id);
+  menuToggle.hidden = Boolean(temporary);
+  function setMenuOpen(open) {
+    menuToggle.setAttribute('aria-expanded', String(open));
+    nav.toggleAttribute('data-menu-open', open);
+  }
+  setMenuOpen(false);
+  nav.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || !nav.hasAttribute('data-menu-open')) return;
+    setMenuOpen(false);
+    menuToggle.focus();
+  });
   const logout = withIcon(button('Sign out', onSignOut), 'log-out');
   logout.id = 'sign-out';
-  nav.append(logout);
+  nav.append(identity, menuToggle, menu, logout);
   const main = element('main', undefined, 'management-main');
   const heading = element('h1');
   heading.tabIndex = -1;
@@ -603,19 +630,20 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
   }
   function render(focus = false) {
     if (closed) return;
-    heading.textContent = temporary ? 'Set up sign-in' : actions[view];
+    heading.textContent = temporary ? 'Set up sign-in' : view === 'password' ? 'Change password' : actions[view];
     menu.replaceChildren();
     if (!temporary) for (const key of sections) {
-      const item = withIcon(button(actions[key], () => { view = key; render(true); }), sectionIcons[key]);
+      const item = withIcon(button(actions[key], () => { setMenuOpen(false); view = key; render(true); }), sectionIcons[key]);
       if (key === view) item.setAttribute('aria-current', 'page');
       menu.append(item);
     }
     if (!isCEO && !temporary) {
-      const item = button('Change password', () => { heading.textContent = 'Change password'; body.replaceChildren(); changePassword(); heading.focus(); });
+      const item = withIcon(button('Change password', () => { setMenuOpen(false); view = 'password'; render(true); }), 'settings');
+      if (view === 'password') item.setAttribute('aria-current', 'page');
       menu.append(item);
     }
     headerActions.replaceChildren();
-    if (!temporary && view !== 'tools') {
+    if (!temporary && view !== 'tools' && view !== 'password') {
       if (isCEO && view !== 'accounts') {
         const scope = control(headerActions, 'Branch', 'branch', { values: [['all', 'Both branches'], ...data.branches.map(branch => [branch.id, branch.name])], value: selectedBranch });
         scope.addEventListener('change', () => { selectedBranch = scope.value; render(); });
@@ -629,7 +657,7 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
       })));
     }
     body.replaceChildren(); savedTools.hidden = true;
-    if (temporary) changePassword();
+    if (temporary || view === 'password') changePassword();
     else {
       if (data.limited || selected().some(branch => branch.limited)) body.append(element('p', 'This view reached its record limit. Totals cover the records loaded.', 'management-empty'));
       ({ overview, inventory, orders: ordersView, finance, history, accounts, settings, tools: storefrontTools })[view]();

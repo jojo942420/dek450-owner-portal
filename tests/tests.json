@@ -56,11 +56,12 @@
   },
   {
     "name": "Handle unavailable owner sign-in",
-    "viewport": "desktop",
+    "viewport": "mobile",
     "covers": [
       "backend failure",
       "retry",
-      "owner knowledge protection"
+      "owner knowledge protection",
+      "touch-sized mobile sign-in controls"
     ],
     "description": "A service failure stays private and offers a retryable sign-in form.",
     "qa_faults": [
@@ -78,7 +79,7 @@
       "Enter visitor@example.com and SamplePassword123",
       "Click Sign in"
     ],
-    "expected": "A temporary-unavailability message appears, Sign in becomes available again, and review controls remain hidden."
+    "expected": "The form fits the phone viewport without horizontal scrolling. A temporary-unavailability message appears, Sign in becomes available again, and review controls remain hidden."
   },
   {
     "name": "Online retail order and payment controls",
@@ -106,12 +107,15 @@
   },
   {
     "name": "Show product photos in the owner dashboard",
-    "viewport": "desktop",
+    "viewport": "mobile",
     "covers": [
       "management catalogue",
       "product photos",
       "stock alerts",
-      "order line items"
+      "order line items",
+      "responsive dashboard navigation",
+      "mobile inventory cards",
+      "mobile edit sheet"
     ],
     "description": "Displays shelf photos next to names in the authorized workspace and keeps products without photos recognizable.",
     "setup": [
@@ -119,9 +123,11 @@
     ],
     "steps": [
       "Sign in with the test CEO email and password.",
-      "Open Products & stock and search for the product with a storefront photo.",
-      "Clear the search and find the product that has no photo."
+      "Open Menu, choose Products & stock, and search for the product with a storefront photo.",
+      "Clear the search and find the product that has no photo.",
+      "Open Edit price & stock and then close it.",
+      "Open Menu and select Orders."
     ],
-    "expected": "The first product has a thumbnail next to its name. The product without a photo has a package icon and its name remains visible."
+    "expected": "Inventory shows labelled cards with thumbnails or a package icon. The edit sheet fits the phone viewport, and changing sections closes Menu without changing branch access."
   }
 ]
