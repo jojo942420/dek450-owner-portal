@@ -114,6 +114,9 @@ export function retailRoutes(source: Sources) {
       ? order.transferDestination ?? (await paymentOptions()).wallet : null;
     return {
       id: order.id, branch: order.branch, lines: order.lines.map(({ name, quantity, price }) => ({ name, quantity, price })),
+      customer: order.customer, contact: order.contact, address: order.delivery ? order.address : undefined,
+      zone: order.delivery ? order.zone : undefined, billingAddress: order.billingAddress,
+      payment: order.paidAt ? order.payment : undefined,
       total: order.total, fee: order.fee, delivery: order.delivery, phase: order.phase, paid: Boolean(order.paidAt),
       refunded: order.refundAmount || 0, paymentChoice: order.paymentChoice, paymentPending: Boolean(order.transferReference),
       canPay: takingPayment && order.paymentChoice === 'mobile-money',
@@ -172,6 +175,10 @@ export function retailRoutes(source: Sources) {
       const email = text(raw.email, 254);
       const address = text(raw.address, 180);
       const zone = text(raw.zone, 80);
+      const billingAddress = text(raw.billingAddress, 180);
+      if (raw.billingAddress !== undefined && (typeof raw.billingAddress !== 'string' || raw.billingAddress.trim().length > 180 ||
+          (raw.delivery && !billingAddress)))
+        return error('Enter a billing address or use the delivery address.', 400);
       const method = raw.paymentChoice;
       if (!customer || !contactPattern.test(contact) || typeof raw.delivery !== 'boolean')
         return error('Enter your name, contact number and fulfillment method.', 400);
@@ -210,6 +217,7 @@ export function retailRoutes(source: Sources) {
         payment: null, history: [{ action: 'Online order received', at, by: 'Storefront' }], version: 1,
         trackingHash: accountKey(token), paymentChoice: method, email: method === 'mobile-money' ? email : '',
         address: raw.delivery ? address : '', zone: raw.delivery ? zone : '',
+        ...(raw.delivery && billingAddress ? { billingAddress } : {}),
         ...(method === 'direct-transfer' && payments.wallet ? { transferDestination: payments.wallet } : {}),
       };
       try {

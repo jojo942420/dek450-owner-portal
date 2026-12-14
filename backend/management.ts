@@ -13,7 +13,7 @@ type Phase = 'received' | 'confirmed' | 'ready' | 'dispatched' | 'completed' | '
 type Line = { id: string; name: string; quantity: number; price: number };
 export type Order = {
   trackingHash?: string; paymentChoice?: 'at-fulfillment' | 'mobile-money' | 'direct-transfer';
-  address?: string; zone?: string; email?: string; transferReference?: string; paymentReference?: string;
+  address?: string; zone?: string; email?: string; billingAddress?: string; transferReference?: string; paymentReference?: string;
   transferDestination?: { number: string; name: string }; paymentStarted?: boolean; paymentUrl?: string;
   refundAmount?: number; refundAt?: string; refundRequested?: string;
   cancelRequested?: string; transferRequested?: Branch;

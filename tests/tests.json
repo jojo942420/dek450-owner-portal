@@ -95,15 +95,21 @@
       "storefront price and stock synchronization",
       "dashboard branch settings",
       "basket revalidation",
-      "live product details"
+      "live product details",
+      "checkout billing validation",
+      "itemised private receipt"
     ],
     "description": "Verify the storefront reads the owner catalogue without a publishing action and tracks orders through private links.",
     "steps": [
-      "Open https://dek450pharm.com/shop/",
-      "Select Klagon and then Tamale",
-      "Open Track order without a tracking link"
+      "Add the test product to the cart and adjust its quantity.",
+      "Open Checkout, select rider delivery, and choose a delivery zone.",
+      "Turn off same billing, enter a billing address and complete contact and shipping.",
+      "Place a pay-on-delivery test order and open its private receipt."
     ],
-    "expected": "The catalog remains visible while branch pricing and availability follow the selection. Order details are visible only with a valid tracking link. The help state explains that a private tracking link is required."
+    "expected": "The order is received once. The private receipt shows the saved billing and delivery details, the line quantity and totals, and that payment is due at fulfillment.",
+    "setup": [
+      "Use an isolated storefront test branch with one orderable item and rider delivery enabled."
+    ]
   },
   {
     "name": "Show product photos in the owner dashboard",
