@@ -7,6 +7,10 @@ const login = document.getElementById('login') ;
 const form = document.getElementById('login-form')                   ;
 const button = document.getElementById('login-button')                     ;
 const password = document.getElementById('owner-password')                    ;
+const workspace = form.elements.namedItem('branch');
+const signInCode = form.elements.namedItem('code');
+const codeField = document.getElementById('login-code-field');
+const codeLabel = document.getElementById('login-code-label');
 const message = document.getElementById('owner-gate-status') ;
 const app = document.getElementById('app') ;
 const key = 'dek450_owner_session';
@@ -15,6 +19,21 @@ let token = '';
 let cleanupAssistant;
 let closeManagement;
 try { token = sessionStorage.getItem(key) || ''; } catch {}
+
+function showCodeField(ceoVerification = false) {
+  const isBranch = workspace.value === 'klagon' || workspace.value === 'tamale';
+  const show = isBranch || (workspace.value === 'ceo' && ceoVerification);
+  codeField.hidden = !show;
+  signInCode.disabled = !show;
+  signInCode.required = show && ceoVerification;
+  codeLabel.textContent = ceoVerification ? 'CEO verification code' : 'Staff sign-in code';
+}
+
+workspace.addEventListener('change', () => {
+  signInCode.value = '';
+  showCodeField();
+});
+showCodeField();
 
 function saveToken(value        ) {
   token = value;
@@ -37,6 +56,8 @@ function showLogin(status = '') {
   app.replaceChildren();
   app.hidden = true;
   login.hidden = false;
+  workspace.disabled = false;
+  showCodeField();
   message.textContent = status;
 }
 
@@ -77,22 +98,32 @@ form.addEventListener('submit', async event => {
   event.preventDefault();
   const data = new FormData(form);
   button.disabled = true;
+  workspace.disabled = true;
   message.textContent = 'Signing in…';
   try {
     const result = await api.post('/api/owner/session', { email: data.get('email'), password: data.get('password'), branch: data.get('branch'), code: data.get('code') });
     if (typeof result.data?.token !== 'string') throw new Error('Sign-in did not complete');
     saveToken(result.data.token);
     password.value = '';
-    form.elements.namedItem('code').value = '';
+    signInCode.value = '';
     await openDashboard();
   } catch (error) {
     const status = failureStatus(error);
     if (status === 401) saveToken('');
-    message.textContent = status === 401 ? 'Sign-in details are incorrect. Check your workspace, email, password, and sign-in code.'
+    const isCeo = data.get('branch') === 'ceo';
+    if (status === 428 && isCeo) {
+      showCodeField(true);
+      message.textContent = 'Enter your CEO verification code.';
+      signInCode.focus();
+      return;
+    }
+    const details = !isCeo || !codeField.hidden ? 'workspace, email, password, and code' : 'workspace, email, and password';
+    message.textContent = status === 401 ? `Sign-in details are incorrect. Check your ${details}.`
       : status === 429 ? 'Too many attempts. Try again in 15 minutes.'
       : 'The dashboard is temporarily unavailable. Try again shortly.';
   } finally {
     button.disabled = false;
+    workspace.disabled = false;
   }
 });
 

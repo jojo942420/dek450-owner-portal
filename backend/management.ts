@@ -239,7 +239,7 @@ export function managementRoutes(
       ]);
       const products = new Map(snapshot.items.map(item => [item.id, original(item)]));
       for (const item of managed.items) products.set(item.id, item);
-      const sharedCode = actor.role === 'ceo' && Boolean(await configuredSignInCode());
+      const sharedCode = actor.role === 'ceo' && Boolean(await configuredSignInCode().catch(() => null));
       const stockByBranch = await Promise.all(data.map(({ branch }) => getStock(branch, [...products.keys()])));
       return reply({ me, products: [...products.values()], accounts: accounts.items.map(item => accountView(item, sharedCode)),
         settings: settings.filter(item => allowed.includes(item.id)), events: events.items,

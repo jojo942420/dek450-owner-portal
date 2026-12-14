@@ -3,7 +3,7 @@ import { configuredSecret } from './retail-payments';
 
 export async function configuredSignInCode() {
   const code = await configuredSecret('DEK450_SIGN_IN_CODE');
-  if (code && (code.length < 10 || code.length > 128))
+  if (code && (code.length < 6 || code.length > 128))
     throw new Error('Sign-in code configuration is invalid');
   return code;
 }

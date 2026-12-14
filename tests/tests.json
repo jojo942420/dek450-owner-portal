@@ -8,11 +8,13 @@
       "owner assistant authorization",
       "private knowledge controls",
       "branch and CEO workspace access",
-      "management records and account privacy"
+      "management records and account privacy",
+      "branch staff sign-in code field"
     ],
-    "description": "Invalid credentials do not reveal inventory or assistant review controls.",
+    "description": "CEO sign-in omits the shared staff code. A branch workspace shows it, and invalid credentials do not reveal private controls.",
     "steps": [
-      "Select CEO · All branches from Workspace",
+      "Select Klagon Branch and verify the Staff sign-in code field appears",
+      "Select CEO · All branches and verify the Staff sign-in code field is hidden",
       "Enter visitor@example.com and SamplePassword123 in the owner sign-in form",
       "Click Sign in"
     ],

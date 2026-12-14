@@ -21,8 +21,7 @@
         <label>Workspace <select name="branch" required><option value="" disabled selected>Select a workspace</option><option value="klagon">Klagon Branch</option><option value="tamale">Tamale Branch</option><option value="ceo">CEO · All branches</option></select></label>
         <label>Email address <input name="email" type="email" autocomplete="username" required maxlength="254"></label>
         <label>Password <input id="owner-password" name="password" type="password" autocomplete="current-password" required maxlength="256"></label>
-        <label>DEK450PHARM sign-in code <input name="code" type="password" autocomplete="off" maxlength="128" aria-describedby="auth-help"></label>
-        <small id="auth-help">Enter the private code issued by Dek450 if your account requires one.</small>
+        <label id="login-code-field" hidden><span id="login-code-label">Staff sign-in code</span> <input name="code" type="password" autocomplete="off" maxlength="128" disabled></label>
         <button id="login-button" type="submit" disabled>Sign in</button>
       </form>
       <p id="owner-gate-status" role="status" aria-live="polite"></p>
@@ -30,6 +29,6 @@
     </section>
   </main>
   <div id="app" hidden></div>
-  <script type="module" src="./src/main.js?v=shared-code-1"></script>
+  <script type="module" src="./src/main.js?v=branch-code-1"></script>
 </body>
 </html>
