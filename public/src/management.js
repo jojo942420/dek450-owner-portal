@@ -535,24 +535,28 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
     })));
   }
   function changePassword() {
-    body.append(element('p', temporary ? 'Set up your authenticator and choose a new password to open the branch workspace.' : 'Change your branch password.'));
+    const sharedCode = data.me.sharedCode;
+    body.append(element('p', temporary
+      ? sharedCode ? 'Choose your personal password to open the branch workspace.' : 'Set up your authenticator and choose a new password to open the branch workspace.'
+      : 'Change your branch password.'));
     const start = button(temporary ? 'Set up sign-in' : 'Change password', async () => {
       start.disabled = true;
       try {
-        const enrollment = temporary ? await save({ action: 'enroll-mfa' }) : null;
-        open(temporary ? 'Set up secure sign-in' : 'Change branch password', 'Save password', form => {
+        const enrollment = temporary && !sharedCode ? await save({ action: 'enroll-mfa' }) : null;
+        open(temporary ? 'Set up sign-in' : 'Change branch password', 'Save password', form => {
           if (enrollment) {
             form.append(element('p', 'In your authenticator app, add a time-based account named Dek450 and enter this setup key. Keep the key private.'));
             form.append(element('code', enrollment.seed));
-          } else control(form, 'Current password', 'current', { type: 'password', maxLength: 256, required: true }).autocomplete = 'current-password';
-          control(form, 'Authenticator code', 'code', { required: true, maxLength: 6 }).pattern = '[0-9]{6}';
+          } else if (!temporary) control(form, 'Current password', 'current', { type: 'password', maxLength: 256, required: true }).autocomplete = 'current-password';
+          if (sharedCode) control(form, 'DEK450PHARM sign-in code', 'code', { type: 'password', required: true, maxLength: 128 }).autocomplete = 'off';
+          else control(form, 'Authenticator code', 'code', { required: true, maxLength: 6 }).pattern = '[0-9]{6}';
           control(form, 'New password', 'password', { type: 'password', minLength: 15, maxLength: 256, required: true });
           control(form, 'Confirm new password', 'confirm', { type: 'password', minLength: 15, maxLength: 256, required: true });
         }, form => {
           if (form.get('password') !== form.get('confirm')) throw new Error('The two passwords must match.');
           submit({ action: 'password', password: form.get('password'), code: form.get('code'), current: form.get('current') }, 'Password changed.');
         });
-      } catch (failure) { announce(failure.message || 'Authenticator setup is unavailable.', true); }
+      } catch (failure) { announce(failure.message || 'Sign-in setup is unavailable.', true); }
       finally { start.disabled = false; }
     }, 'management-primary');
     body.append(start);
@@ -574,7 +578,7 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
   }
   function render(focus = false) {
     if (closed) return;
-    heading.textContent = temporary ? 'Set up secure sign-in' : actions[view];
+    heading.textContent = temporary ? 'Set up sign-in' : actions[view];
     menu.replaceChildren();
     if (!temporary) for (const key of sections) {
       const item = withIcon(button(actions[key], () => { view = key; render(true); }), sectionIcons[key]);

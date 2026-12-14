@@ -1,4 +1,5 @@
 import { catalogueChange, readCatalogueRevision } from './catalogue-revision';
+import { configuredSignInCode, matchesSignInCode } from './sign-in-code';
 import { enrollmentEnabled, newAuthenticator, readAuthenticator, totpStep } from './staff-mfa';
 import { randomUUID } from 'node:crypto';
 import { branchSettings, paymentReceipt, publicZones, retailRoutes, settingsTable, type BranchSettings } from './retail';
@@ -191,9 +192,9 @@ export function managementRoutes(
       id: row.id, if: { version: row.version }, record: next,
     }], { patch: true });
   }
-  const accountView = (account: Account) => {
+  const accountView = (account: Account, sharedCode: boolean) => {
     const { id, name, email, branch, active, temporary, version, updatedAt } = account;
-    return { id, name, email, branch, branches: accountBranches(account), active, temporary: temporary || !account.authenticator, version, updatedAt };
+    return { id, name, email, branch, branches: accountBranches(account), active, temporary: temporary || (!sharedCode && !account.authenticator), version, updatedAt };
   };
 
   const safe = (action: (ctx: RouterContext, actor: Actor) => Promise<ReturnType<typeof json>>, allowTemporary = false) => async (ctx: RouterContext) => {
@@ -223,7 +224,7 @@ export function managementRoutes(
       writeOrder: (order, fields) => write(table(order.branch, 'orders'), order, fields),
     }),
     'GET /api/management': [safe(async (_ctx, actor) => {
-      const me = actor.role === 'ceo' ? actor : { role: actor.role, branch: actor.branch, name: actor.name, temporary: actor.temporary, branches: actor.branches };
+      const me = actor.role === 'ceo' ? actor : { role: actor.role, branch: actor.branch, name: actor.name, temporary: actor.temporary, branches: actor.branches, sharedCode: actor.sharedCode };
       if (actor.role === 'branch' && actor.temporary) return reply({ me });
       const allowed = actor.role === 'ceo' ? branches : [actor.branch];
       const [snapshot, managed, accounts, data, settings, events] = await Promise.all([
@@ -238,8 +239,9 @@ export function managementRoutes(
       ]);
       const products = new Map(snapshot.items.map(item => [item.id, original(item)]));
       for (const item of managed.items) products.set(item.id, item);
+      const sharedCode = actor.role === 'ceo' && Boolean(await configuredSignInCode());
       const stockByBranch = await Promise.all(data.map(({ branch }) => getStock(branch, [...products.keys()])));
-      return reply({ me, products: [...products.values()], accounts: accounts.items.map(accountView),
+      return reply({ me, products: [...products.values()], accounts: accounts.items.map(item => accountView(item, sharedCode)),
         settings: settings.filter(item => allowed.includes(item.id)), events: events.items,
         limited: managed.truncated || accounts.truncated || events.truncated,
         branches: data.map(({ branch, orders }, index) => {
@@ -251,7 +253,7 @@ export function managementRoutes(
     'POST /api/management': [safe(async (ctx, actor) => {
       const raw = record(ctx.body);
       if (raw.action === 'enroll-mfa') {
-        if (actor.role !== 'branch' || !actor.temporary) return error('Setup is unavailable.', 403);
+        if (actor.role !== 'branch' || !actor.temporary || actor.sharedCode) return error('Setup is unavailable.', 403);
         const [account] = await db.get<Account>(accountsTable, [actor.id], { consistent: true });
         if (!account?.active || account.sessionHash !== actor.sessionHash) return error('Sign in again.', 401);
         if (account.pendingAuthenticator) return reply({ seed: await readAuthenticator(account.pendingAuthenticator) });
@@ -267,17 +269,26 @@ export function managementRoutes(
         const [account] = await db.get<Account>(accountsTable, [actor.id], { consistent: true });
         if (!account || typeof raw.password !== 'string') return error('Enter a new password.', 400);
         if (!(await throttle('mfa_' + actor.id, 12))) return error('Too many attempts. Try again in 15 minutes.', 429);
-        const authenticator = account.pendingAuthenticator ?? account.authenticator;
-        if (!authenticator) return error('Set up your authenticator first.', 400);
-        const step = totpStep(await readAuthenticator(authenticator), raw.code, account.pendingAuthenticator ? -1 : account.mfaStep);
-        if (step === null) return error('Enter a current six-digit authenticator code.', 400);
+        const signInCode = await configuredSignInCode();
+        if (Boolean(signInCode) !== actor.sharedCode) return error('Sign in again to continue.', 401);
+        let authenticatorUpdate = {};
+        if (signInCode) {
+          if (!matchesSignInCode(signInCode, raw.code)) return error('Enter the current sign-in code.', 400);
+          if (matchesSignInCode(signInCode, raw.password)) return error('Choose a personal password different from the sign-in code.', 400);
+        } else {
+          const authenticator = account.pendingAuthenticator ?? account.authenticator;
+          if (!authenticator) return error('Set up your authenticator first.', 400);
+          const step = totpStep(await readAuthenticator(authenticator), raw.code, account.pendingAuthenticator ? -1 : account.mfaStep);
+          if (step === null) return error('Enter a current six-digit authenticator code.', 400);
+          authenticatorUpdate = { authenticator, pendingAuthenticator: null, mfaStep: step };
+        }
         if (!actor.temporary && (typeof raw.current !== 'string' || raw.current.length > 256 || !(await samePassword(raw.current, account))))
           return error('Enter your current password.', 400);
         const credential = await passwordFields(raw.password);
         if (await samePassword(raw.password, account)) return error('Choose a password different from your current password.', 400);
         const [saved] = await db.tx.update(accountsTable, [{ id: actor.id,
           if: { version: actor.version, sessionHash: actor.sessionHash, active: true },
-          record: { ...credential, authenticator, pendingAuthenticator: null, mfaStep: step, temporary: false, sessionExpires: 0, sessionHash: '',
+          record: { ...credential, ...authenticatorUpdate, signInCodeProof: null, temporary: false, sessionExpires: 0, sessionHash: '',
             version: actor.version + 1, updatedAt: today() },
         }], { patch: true });
         return saved ? reply({ signInAgain: true }) : error('Sign in again to continue.', 401);
@@ -295,7 +306,11 @@ export function managementRoutes(
         const [prior] = await db.get<Account>(accountsTable, [id], { consistent: true });
         if (current !== (prior?.version || 0)) return error('Reload the account before saving.', 409);
         if (!prior && (await readAll<Account>(accountsTable, 100)).items.length >= 100) return error('The branch account limit is 100.', 409);
-        if ((raw.password || !prior) && !(await enrollmentEnabled())) return error('Configure staff authenticator enrollment before issuing passwords.', 409);
+        if (raw.password || !prior) {
+          const signInCode = await configuredSignInCode();
+          if (!(signInCode || await enrollmentEnabled())) return error('Configure staff sign-in before issuing passwords.', 409);
+          if (matchesSignInCode(signInCode, raw.password)) return error('Choose a temporary password different from the sign-in code.', 400);
+        }
         const credential = raw.password || !prior ? { ...await passwordFields(raw.password), temporary: true, authenticator: null, pendingAuthenticator: null, mfaStep: -1 } : {};
         const result = write(accountsTable, { id, version: current }, {
           email, name, branch: assigned[0], branches: assigned, activeBranch: assigned[0], active: raw.active, ...credential, updatedAt: today(), sessionExpires: 0, sessionHash: '',

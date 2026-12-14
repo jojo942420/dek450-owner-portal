@@ -2,6 +2,10 @@
 
 The static owner portal calls the existing AppDeploy backend. The public shop reads CEO-approved products and branch inventory from that same backend. Staff can still record orders received by phone, WhatsApp, or in person.
 
+## Shared sign-in code
+
+Set `DEK450_SIGN_IN_CODE` through AppDeploy’s encrypted secret-entry form to require a shared code for both owner and staff sign-in. Use a private value of 10 to 128 characters. Each person also uses their own password and branch permissions. Setting or rotating the shared code invalidates sessions created without that exact code. Deploy the matching sign-in page before binding the secret.
+
 ## Retail rollout
 
 1. Configure `DEK450_STAFF_MFA_KEY` as a random 32-byte hex value in the encrypted AppDeploy settings. Branch staff enroll a time-based authenticator at their next password setup. Preserve this key across deployments and restores.

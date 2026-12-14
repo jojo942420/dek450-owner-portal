@@ -1,5 +1,5 @@
 import { api } from "./api.js";
-import { mountManagement } from './management.js?v=instant-1';
+import { mountManagement } from './management.js?v=shared-code-1';
 import { mountAssistantAdmin } from './assistant-admin.js';
 
 
@@ -88,7 +88,7 @@ form.addEventListener('submit', async event => {
   } catch (error) {
     const status = failureStatus(error);
     if (status === 401) saveToken('');
-    message.textContent = status === 401 ? 'Sign-in details are incorrect. Check your workspace, password, and authenticator code.'
+    message.textContent = status === 401 ? 'Sign-in details are incorrect. Check your workspace, email, password, and sign-in code.'
       : status === 429 ? 'Too many attempts. Try again in 15 minutes.'
       : 'The dashboard is temporarily unavailable. Try again shortly.';
   } finally {

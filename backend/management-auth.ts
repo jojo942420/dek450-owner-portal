@@ -1,5 +1,6 @@
 import { createHash, pbkdf2, randomBytes, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
+import { configuredSignInCode, matchesSignInCode, signInCodeProof } from './sign-in-code';
 import { enrollmentEnabled, readAuthenticator, totpStep } from './staff-mfa';
 import { db, type RouterContext } from '@appdeploy/sdk';
 
@@ -12,10 +13,10 @@ export type Account = {
   id: string; email: string; name: string; branch: Branch; branches?: Branch[]; activeBranch?: Branch; active: boolean;
   authenticator?: string; pendingAuthenticator?: string; mfaStep?: number;
   salt: string; passwordHash: string; version: number; temporary: boolean;
-  sessionHash: string; sessionExpires: number; updatedAt: string;
+  sessionHash: string; signInCodeProof?: string | null; sessionExpires: number; updatedAt: string;
 };
 export type Actor = { role: 'ceo'; name: string } | {
-  role: 'branch'; id: string; name: string; branch: Branch; branches: Branch[]; temporary: boolean; version: number; sessionHash: string;
+  role: 'branch'; id: string; name: string; branch: Branch; branches: Branch[]; temporary: boolean; sharedCode: boolean; version: number; sessionHash: string;
 };
 const derive = promisify(pbkdf2);
 const passwordHash = (password: string, salt: string) => derive(password, salt, 600000, 32, 'sha256');
@@ -35,12 +36,17 @@ export async function branchSignIn(email: string, password: string, selected: un
   const supplied = await passwordHash(password, account?.salt || 'unused-branch-password-check');
   const expected = Buffer.from(account?.passwordHash || '0'.repeat(64), 'hex');
   if (!timingSafeEqual(supplied, expected) || !account?.active || !isBranch(selected) || !accountBranches(account).includes(selected)) return null;
-  const step = account.temporary || !account.authenticator ? null : totpStep(await readAuthenticator(account.authenticator), code, account.mfaStep);
-  if (!account.temporary && account.authenticator && step === null) return null;
+  const signInCode = await configuredSignInCode();
+  if (signInCode && !matchesSignInCode(signInCode, code)) return null;
+  const needsAuthenticator = !signInCode && !account.temporary && Boolean(account.authenticator);
+  const step = needsAuthenticator ? totpStep(await readAuthenticator(account.authenticator!), code, account.mfaStep) : null;
+  if (needsAuthenticator && step === null) return null;
   const secret = randomBytes(32).toString('base64url');
   const [saved] = await db.tx.update(accountsTable, [{
     id, if: { active: true, version: account.version, mfaStep: account.mfaStep },
-    record: { activeBranch: selected, ...(step === null ? {} : { mfaStep: step }), sessionHash: accountKey(secret), sessionExpires: Date.now() + 4 * 60 * 60 * 1000 },
+    record: { activeBranch: selected, ...(step === null ? {} : { mfaStep: step }),
+      signInCodeProof: signInCode ? signInCodeProof(signInCode, secret) : null,
+      sessionHash: accountKey(secret), sessionExpires: Date.now() + 4 * 60 * 60 * 1000 },
   }], { patch: true });
   return saved ? id + '.' + secret : null;
 }
@@ -56,8 +62,10 @@ export async function branchSession(ctx: RouterContext): Promise<Extract<Actor, 
   const branches = accountBranches(account);
   const branch = account.activeBranch ?? account.branch;
   if (!branches.includes(branch)) return null;
-  const temporary = account.temporary || (!account.authenticator && await enrollmentEnabled());
-  return { id, name: account.name, role: 'branch', branch, branches, temporary, version: account.version, sessionHash: account.sessionHash };
+  const signInCode = await configuredSignInCode();
+  if (signInCode && account.signInCodeProof !== signInCodeProof(signInCode, secret)) return null;
+  const temporary = account.temporary || (!signInCode && !account.authenticator && await enrollmentEnabled());
+  return { id, name: account.name, role: 'branch', branch, branches, temporary, sharedCode: Boolean(signInCode), version: account.version, sessionHash: account.sessionHash };
 }
 export async function revokeBranch(actor: Extract<Actor, { role: 'branch' }>) {
   await db.tx.update(accountsTable, [{ id: actor.id, if: { sessionHash: actor.sessionHash }, record: { sessionExpires: 0 } }], { patch: true });

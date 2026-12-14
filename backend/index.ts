@@ -12,6 +12,7 @@ import { dashboardMarkup } from './dashboard';
 import { assistantRoutes } from './assistant';
 import { branchSession, branchSignIn, revokeBranch, type Actor } from './management-auth';
 import { configuredSecret } from './retail-payments';
+import { configuredSignInCode, matchesSignInCode, signInCodeProof } from './sign-in-code';
 import { totpStep } from './staff-mfa';
 import { createCatalogue, managementRoutes } from './management';
 
@@ -26,7 +27,7 @@ const digest = (value: string) =>
   createHash('sha256').update(value).digest('hex');
 const label = () => 'The sign-in service is temporarily unavailable.';
 
-type Session = { tokenHash: string; expiresAt: number; mfaStep?: number };
+type Session = { tokenHash: string; expiresAt: number; mfaStep?: number; signInCodeProof?: string | null };
 type Attempt = { since: number; count: number };
 
 async function takeAttempt(key: string, limit: number) {
@@ -87,6 +88,8 @@ async function authorized(ctx: RouterContext) {
   });
   if (!saved || saved.expiresAt <= Date.now() || saved.tokenHash !== hash)
     return null;
+  const code = await configuredSignInCode();
+  if (code && saved.signInCodeProof !== signInCodeProof(code, token)) return null;
   return hash;
 }
 
@@ -151,7 +154,9 @@ export const handler = router({
         ]);
         if (!timingSafeEqual(supplied, authorizedPassword))
           return error('Email or password is incorrect.', 401);
-        const ownerAuthenticator = await configuredSecret('DEK450_OWNER_TOTP');
+        const signInCode = await configuredSignInCode();
+        if (signInCode && !matchesSignInCode(signInCode, body?.code)) return error('Sign-in details are incorrect.', 401);
+        const ownerAuthenticator = signInCode ? '' : await configuredSecret('DEK450_OWNER_TOTP');
         const [prior] = await db.get<Session>(SESSION_TABLE, [SESSION_ID], { consistent: true });
         const step = ownerAuthenticator ? totpStep(ownerAuthenticator.toUpperCase(), body?.code, prior?.mfaStep) : null;
         if (ownerAuthenticator && step === null) return error('Sign-in details are incorrect.', 401);
@@ -162,6 +167,7 @@ export const handler = router({
             ...(ownerAuthenticator ? { if: { mfaStep: prior?.mfaStep } } : {}),
             record: {
               ...(step === null ? {} : { mfaStep: step }),
+              signInCodeProof: signInCode ? signInCodeProof(signInCode, token) : null,
               tokenHash: digest(token),
               expiresAt: Date.now() + LIFETIME,
             },
