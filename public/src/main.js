@@ -1,4 +1,5 @@
 import { api } from "./api.js";
+import { mountManagement } from './management.js';
 import { mountOwner } from './owner.js';
 import { mountAssistantAdmin } from './assistant-admin.js';
 
@@ -13,6 +14,7 @@ const key = 'dek450_owner_session';
 
 let token = '';
 let cleanupAssistant;
+let closeManagement;
 try { token = sessionStorage.getItem(key) || ''; } catch {}
 
 function saveToken(value        ) {
@@ -31,6 +33,7 @@ function failureStatus(error         )                     {
 }
 
 function showLogin(status = '') {
+  closeManagement?.();
   cleanupAssistant?.();
   app.replaceChildren();
   app.hidden = true;
@@ -39,23 +42,35 @@ function showLogin(status = '') {
 }
 
 async function openDashboard() {
-  const { data } = await api.get('/api/owner/dashboard', requestOptions());
-  if (!data || typeof data.markup !== 'string' || !Array.isArray(data.items)) throw new Error('Unexpected dashboard response');
-  const parsed = new DOMParser().parseFromString(data.markup, 'text/html');
-  app.replaceChildren(...parsed.body.childNodes);
-  mountOwner(data);
-  cleanupAssistant?.();
-  cleanupAssistant = mountAssistantAdmin({ api, requestOptions, items: data.items });
-  document.getElementById('sign-out')?.addEventListener('click', async () => {
-    try {
-      await api.delete('/api/owner/session', requestOptions());
+  const read = async () => (await api.get('/api/management', requestOptions())).data;
+  const initial = await read();
+  if (!initial?.me) throw new Error('Unexpected workspace response');
+  closeManagement?.();
+  closeManagement = mountManagement({
+    root: app,
+    initial,
+    read,
+    save: async change => (await api.post('/api/management', change, requestOptions())).data,
+    onExpired: text => { saveToken(''); showLogin(text); },
+    onSignOut: async () => {
+      try { await api.delete('/api/owner/session', requestOptions()); }
+      catch { message.textContent = 'Local sign-out completed. The server session could not be ended.'; }
+      const notice = message.textContent.includes('server session') ? message.textContent : 'You are signed out.';
       saveToken('');
-      showLogin('You are signed out.');
-      (form.elements.namedItem('email')                    )?.focus();
-    } catch {
-      const status = document.getElementById('owner-status');
-      if (status) status.textContent = 'Sign-out could not be confirmed. Try again.';
-    }
+      showLogin(notice);
+      form.elements.namedItem('email')?.focus();
+    },
+    loadTools: async target => {
+      const { data } = await api.get('/api/owner/dashboard', requestOptions());
+      const parsed = new DOMParser().parseFromString(data.markup, 'text/html');
+      const dashboard = parsed.querySelector('#dashboard');
+      if (!dashboard) throw new Error('Storefront tools unavailable');
+      dashboard.querySelector('.owner-hero')?.remove();
+      target.replaceChildren(dashboard);
+      mountOwner(data);
+      cleanupAssistant?.();
+      cleanupAssistant = mountAssistantAdmin({ api, requestOptions, items: data.items });
+    },
   });
   login.hidden = true;
   app.hidden = false;

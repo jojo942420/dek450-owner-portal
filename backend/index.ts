@@ -10,6 +10,8 @@ import {
 } from '@appdeploy/sdk';
 import { dashboardMarkup } from './dashboard';
 import { assistantRoutes } from './assistant';
+import { branchSession, branchSignIn, revokeBranch, type Actor } from './management-auth';
+import { managementRoutes } from './management';
 
 const OWNER = 'pkgreensupply@gmail.com';
 const SESSION_TABLE = 'owner_sessions';
@@ -73,7 +75,8 @@ function privateJson(payload: unknown) {
 
 async function authorized(ctx: RouterContext) {
   const headers = ctx.event?.headers ?? {};
-  const value = headers.authorization ?? headers.Authorization ?? '';
+  const embedded = (ctx.body as { ownerSession?: unknown } | null)?.ownerSession;
+  const value = headers.authorization ?? headers.Authorization ?? (typeof embedded === 'string' ? 'Bearer ' + embedded : '');
   const token = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(value)?.[1];
   if (!token) return null;
   const hash = digest(token);
@@ -95,7 +98,13 @@ async function storefrontFile(name: 'catalog.json' | 'availability.json') {
   return response.json();
 }
 
+async function identify(ctx: RouterContext): Promise<Actor | null> {
+  if (await authorized(ctx)) return { name: 'CEO', role: 'ceo' };
+  return branchSession(ctx);
+}
+
 export const handler = router({
+  ...managementRoutes(identify, storefrontFile, OWNER),
   ...assistantRoutes(authorized, takeAttempt),
   'GET /api/_healthcheck': [async () => json({ message: 'Success' })],
   'POST /api/owner/session': [
@@ -112,19 +121,21 @@ export const handler = router({
         return error('Email or password is incorrect.', 401);
       }
       try {
-        if (email.trim().toLowerCase() !== OWNER) return error('Email or password is incorrect.', 401);
+        const address = email.trim().toLowerCase();
+        const isOwner = address === OWNER;
         const source =
           ctx.event?.requestContext?.http?.sourceIp ??
           ctx.event?.requestContext?.identity?.sourceIp;
         const fromClient = source
           ? await takeAttempt('ip_' + digest(String(source)), 8)
           : true;
-        const fromOwner =
-          email.trim().toLowerCase() === OWNER &&
-          (await takeAttempt('owner_global', 24));
-        if (!fromClient || (email.trim().toLowerCase() === OWNER && !fromOwner))
+        if (!fromClient) return error('Too many attempts. Try again in 15 minutes.', 429);
+        if (!isOwner) {
+          const token = await branchSignIn(address, password);
+          return token ? privateJson({ token }) : error('Email or password is incorrect.', 401);
+        }
+        if (!(await takeAttempt('owner_global', 24)))
           return error('Too many attempts. Try again in 15 minutes.', 429);
-        if (!fromOwner) return error('Email or password is incorrect.', 401);
         const expected = await secrets.readSecret('DEK450_OWNER_PASSWORD');
         if (expected.length < 10 || expected.length > 256)
           return error(label(), 503);
@@ -182,6 +193,8 @@ export const handler = router({
   'DELETE /api/owner/session': [
     async ctx => {
       try {
+        const branch = await branchSession(ctx);
+        if (branch) await revokeBranch(branch);
         const tokenHash = await authorized(ctx);
         if (tokenHash)
           await db.tx.update(

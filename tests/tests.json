@@ -3,34 +3,76 @@
     "name": "Reject anonymous owner access",
     "sanity": true,
     "viewport": "desktop",
-    "covers": ["owner session", "owner assistant authorization", "private knowledge controls"],
+    "covers": [
+      "owner session",
+      "owner assistant authorization",
+      "private knowledge controls",
+      "branch and CEO workspace access",
+      "management records and account privacy"
+    ],
     "description": "Invalid credentials do not reveal inventory or assistant review controls.",
-    "steps": ["Enter visitor@example.com and SamplePassword123 in the owner sign-in form", "Click Sign in"],
-    "expected": "Sign-in is rejected. Inventory and Assistant learning controls stay hidden."
+    "steps": [
+      "Enter visitor@example.com and SamplePassword123 in the owner sign-in form",
+      "Click Sign in"
+    ],
+    "expected": "Sign-in is rejected and neither management navigation nor private stock, orders, payments, accounts or learning controls are visible."
   },
   {
     "name": "Answer store and delivery questions from published rules",
     "viewport": "desktop",
-    "covers": ["embedded assistant", "catalogue retrieval", "delivery calculation", "source links"],
+    "covers": [
+      "embedded assistant",
+      "catalogue retrieval",
+      "delivery calculation",
+      "source links"
+    ],
     "description": "The public assistant answers store questions with sources and uses the published delivery calculator.",
-    "steps": ["Open https://dek450pharm.com/#assistant", "Ask What are your opening hours?", "Ask Delivery in Klagon"],
+    "steps": [
+      "Open https://dek450pharm.com/#assistant",
+      "Ask What are your opening hours?",
+      "Ask Delivery in Klagon"
+    ],
     "expected": "Posted hours and a source link appear. Delivery lists the published Klagon zones and the free-delivery threshold, without claiming a confirmed order."
   },
   {
     "name": "Escalate personal medicine questions on mobile",
     "viewport": "mobile",
-    "covers": ["clinical escalation", "privacy", "conversation reset"],
+    "covers": [
+      "clinical escalation",
+      "privacy",
+      "conversation reset"
+    ],
     "description": "Personal medicine questions receive a pharmacist handoff and can be cleared.",
-    "steps": ["Open https://dek450pharm.com/#assistant", "Ask Can I take this with my medicine?", "Tap Clear chat"],
+    "steps": [
+      "Open https://dek450pharm.com/#assistant",
+      "Ask Can I take this with my medicine?",
+      "Tap Clear chat"
+    ],
     "expected": "The assistant offers pharmacist contact rather than dosing advice. Clear chat removes the conversation."
   },
   {
     "name": "Handle unavailable owner sign-in",
     "viewport": "desktop",
-    "covers": ["backend failure", "retry", "owner knowledge protection"],
+    "covers": [
+      "backend failure",
+      "retry",
+      "owner knowledge protection"
+    ],
     "description": "A service failure stays private and offers a retryable sign-in form.",
-    "qa_faults": [{"method": "POST", "path": "/api/owner/session", "status": 503, "body_json": {"error": "service unavailable"}}],
-    "steps": ["Enter visitor@example.com and SamplePassword123", "Click Sign in"],
+    "qa_faults": [
+      {
+        "method": "POST",
+        "path": "/api/owner/session",
+        "status": 503,
+        "body_json": {
+          "error": "service unavailable"
+        }
+      }
+    ],
+    "steps": [
+      "Enter visitor@example.com and SamplePassword123",
+      "Click Sign in"
+    ],
     "expected": "A temporary-unavailability message appears, Sign in becomes available again, and review controls remain hidden."
   }
 ]

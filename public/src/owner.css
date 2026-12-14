@@ -205,3 +205,58 @@ section[id] { scroll-margin-top: 1rem; }
 .assistant-review-row pre { max-height: 20rem; overflow: auto; white-space: pre-wrap; font: inherit; padding: .75rem; background: #f8f7f2; }
 .assistant-attestation { display: flex; align-items: start; gap: .5rem; margin-block: .75rem; font-size: .86rem; }
 #app .owner-jumps a[href="#assistant-knowledge"] { --owner-icon-x: 33.3333%; --owner-icon-y: 100%; }
+
+/* Pharmacy management workspace */
+.management { --mg-primary: #07552f; --mg-border: #dfe7df; --mg-muted: #53665b; display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 100vh; background: #f5f7f2; color: #153626; }
+.management-nav { display: flex; flex-direction: column; align-items: stretch; justify-content: start; gap: 1.25rem; padding: 1.3rem 1rem; background: #123f2b; color: #fff; }
+.management-brand { display: grid; gap: .2rem; padding: .4rem .5rem; }
+.management-brand strong { font-size: 1.23rem; letter-spacing: -.03em; }
+.management-brand small { color: #d6e8db; }
+.management-menu { display: grid; gap: .35rem; }
+.management-menu button, .management #sign-out { background: transparent; color: #fff; border-color: #ffffff32; text-align: left; min-height: 44px; }
+.management-menu button[aria-current], .management-menu button:hover { background: #ffffff24; }
+.management #sign-out { margin-top: auto; }
+.management-main { min-width: 0; padding: clamp(1rem, 3vw, 2.8rem); max-width: 1600px; width: 100%; }
+.management-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 1rem; border: 0; background: none; }
+.management-header h1 { margin: 0; font: 800 clamp(1.7rem, 3.7vw, 3rem)/1.1 var(--dek-font); letter-spacing: -.05em; }
+.management-body { display: grid; gap: 1rem; }
+.management-body h2 { font-size: 1.25rem; }
+.management-controls, .management-row-actions { display: flex; flex-wrap: wrap; gap: .65rem; align-items: end; }
+.management-controls label { flex: 0 1 12rem; font-size: .86rem; }
+.management :is(button, input:not([type=checkbox]), select) { min-height: 44px; }
+.management :is(input, select, textarea) { width: 100%; border-color: #aab7ad; }
+.management button.management-primary { background: var(--mg-primary); color: white; border-color: var(--mg-primary); }
+.management-status { min-height: 1.4em; color: var(--mg-muted); font-size: .88rem; font-weight: 650; }
+.management-status[data-error="true"] { color: #942d28; }
+.management-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); gap: .8rem; }
+.management-card, .management-panel, .management-empty, .management-table { border: 1px solid var(--mg-border); border-radius: .75rem; background: #fff; }
+.management-card { padding: 1rem; display: grid; gap: .3rem; }
+.management-card span { color: var(--mg-muted); font-size: .88rem; }
+.management-card strong { color: #12452f; font-size: clamp(1.2rem, 2.1vw, 1.75rem); font-variant-numeric: tabular-nums; }
+.management-panel, .management-empty { padding: 1rem; }
+.management-body > button { justify-self: start; }
+.management-table { overflow-x: auto; }
+.management-table table { width: 100%; border-collapse: collapse; text-align: left; font-size: .87rem; }
+.management-table :is(th, td) { padding: .65rem .7rem; border-bottom: 1px solid #edf0e9; vertical-align: middle; }
+.management-table th { background: #edf3eb; }
+.management-table tr:last-child td { border-bottom: 0; }
+.management-table button { white-space: nowrap; font-size: .8rem; }
+.management-badge { display: inline-block; padding: .25rem .48rem; border-radius: .35rem; white-space: nowrap; font-size: .8rem; font-weight: 750; background: #e6f2e8; color: #125332; }
+.management-badge[data-tone="amber"] { background: #fff0cb; color: #694400; }
+.management-badge[data-tone="red"] { background: #fce7e4; color: #812c24; }
+.management-dialog { width: min(90vw, 690px); max-height: 85vh; overflow: auto; padding: clamp(1rem, 3vw, 1.6rem); border: 1px solid var(--mg-border); border-radius: .85rem; color: #153626; }
+.management-dialog::backdrop { background: #112c23aa; }
+.management-dialog-head { display: flex; justify-content: space-between; align-items: start; gap: 1rem; margin-bottom: .65rem; }
+.management-form, .management-form fieldset > div { display: grid; gap: .7rem; }
+.management-form fieldset { min-width: 0; border: 1px solid var(--mg-border); border-radius: .5rem; }
+.management-form fieldset > button { margin-top: .55rem; }
+.management-form > button { justify-self: start; }
+.management #dashboard { width: 100%; padding-inline-start: 0; }
+.management #dashboard .owner-jumps { position: static; width: auto; flex-direction: row; margin-bottom: 1rem; }
+@media (max-width: 850px) {
+  .management { grid-template-columns: minmax(0, 1fr); }
+  .management-nav { gap: .65rem; }
+  .management-menu { display: flex; flex-wrap: wrap; }
+  .management #sign-out { align-self: start; }
+  .management-table table { min-width: 34rem; }
+}
