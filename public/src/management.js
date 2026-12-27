@@ -1,6 +1,7 @@
 const money = value => new Intl.NumberFormat('en-GH', { style: 'currency', currency: 'GHS' }).format(value / 100);
 const date = value => new Intl.DateTimeFormat('en-GH', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Accra' }).format(new Date(value));
 const statusName = value => ({ received: 'Received', confirmed: 'Confirmed', preparing: 'Preparing', ready: 'Ready', dispatched: 'Dispatched', completed: 'Completed', cancelled: 'Cancelled' })[value] || value;
+const awaitingTransfer = order => Boolean(order.transferReference && !order.paidAt && order.phase !== 'cancelled');
 const active = order => !['completed', 'cancelled'].includes(order.phase);
 const stockFlag = row => row.quantity === null ? 'Unrecorded' : row.quantity === 0 ? 'Out of stock' : row.quantity <= row.threshold ? 'Low stock' : 'In stock';
 const filterDate = (days, value) => value && Date.parse(value) >= Date.now() - Number(days) * 86400000;
@@ -145,6 +146,7 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
   let data = initial;
   let view = 'overview';
   let exitProductDraft;
+  let orderViewFilter = 'active';
   let selectedBranch = data.me.role === 'branch' ? data.me.branch : 'all';
   let busy = false;
   let closed = false;
@@ -262,12 +264,78 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
   const currencyField = value => value === '' ? null : Math.round(Number(value) * 100);
   const productOptions = () => data.products.map(product => [product.id, product.name]).sort((a, b) => a[1].localeCompare(b[1]));
 
+  function navigateTo(next) {
+    const navigate = () => { setMenuOpen(false); view = next; render(true); };
+    if (exitProductDraft) exitProductDraft(navigate);
+    else navigate();
+  }
+
+  function quickSearch() {
+    if (temporary || exitProductDraft || dialog.open) return;
+    let search;
+    open('Quick search', null, form => {
+      search = control(form, 'Product name, code or order reference', 'quick-search', { type: 'search' });
+      const status = element('p', '', 'management-search-status');
+      status.setAttribute('role', 'status');
+      const results = element('div', undefined, 'management-search-results');
+      const rows = new Map(selected().flatMap(branch => branch.stock.map(row => [row.id, { branch, row }])));
+      const targets = [
+        ...data.products.filter(product => isCEO || rows.has(product.id)).map(product => ({
+          label: product.name, detail: product.category, keywords: product.id,
+          open: () => {
+            if (isCEO) productEditor(product);
+            else {
+              const { branch, row } = rows.get(product.id);
+              stockEditor(branch, product, row);
+            }
+          },
+        })),
+        ...allOrders().map(order => ({
+          label: order.reference || order.id.slice(0, 8).toUpperCase(),
+          detail: data.branches.find(branch => branch.id === order.branch)?.name || 'Order',
+          keywords: 'order ' + order.id, open: () => viewOrder(order),
+        })),
+      ];
+      function showResults() {
+        const query = search.value.trim().toLowerCase();
+        const matches = query ? targets.filter(item => [item.label, item.detail, item.keywords].join(' ').toLowerCase().includes(query)) : [];
+        status.textContent = !query ? 'Search the catalogue and orders in this branch view.'
+          : matches.length > 8 ? 'Showing 8 of ' + matches.length + ' matches.'
+          : matches.length === 1 ? '1 match.' : matches.length ? matches.length + ' matches.' : 'No matches found.';
+        results.replaceChildren(...matches.slice(0, 8).map(item => {
+          const result = button(item.label, item.open);
+          result.append(element('small', item.detail));
+          return result;
+        }));
+      }
+      search.addEventListener('input', showResults);
+      showResults();
+    });
+    search.focus();
+  }
+
+  function onSearchShortcut(event) {
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k' && !temporary && !exitProductDraft && !dialog.open) {
+      event.preventDefault();
+      quickSearch();
+    }
+  }
+
   function overview() {
     const records = selected();
     const orders = allOrders();
     const low = records.reduce((total, branch) => total + branch.stock.filter(row => row.quantity !== null && row.quantity <= row.threshold).length, 0);
     body.append(metrics([['Catalogue products', data.products.length], ['Active orders', orders.filter(active).length],
       ['Low or out of stock', low], ['Payments recorded', money(orders.filter(order => order.paidAt).reduce((sum, order) => sum + order.total, 0))]]));
+    const tasks = element('section', undefined, 'management-panel management-tasks');
+    const waiting = orders.filter(awaitingTransfer).length;
+    tasks.append(element('h2', 'Payment review'),
+      element('p', waiting === 1 ? '1 submitted transfer to verify.' : waiting + ' submitted transfers to verify.'),
+      button('Open review queue', () => {
+        orderViewFilter = 'transfers';
+        navigateTo('orders');
+      }));
+    body.append(tasks);
     const alerts = element('section', undefined, 'management-panel');
     const exceptions = orders.filter(order => order.cancelRequested || (order.refundRequested && !order.refundAt)
       || order.transferRequested || (order.transferReference && !order.paidAt) || (order.paidAt && order.phase === 'cancelled' && !order.refundAt));
@@ -295,8 +363,11 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
     body.append(alerts);
     const comparison = element('section', undefined, 'management-panel');
     comparison.append(element('h2', isCEO ? 'Branch comparison' : 'Branch performance'),
-      table(['Branch', 'Items with known stock', 'Active orders', 'Completed orders', 'Recorded payments'], records.map(branch => [
-        branch.name, String(branch.stock.filter(row => row.quantity !== null).length), String(branch.orders.filter(active).length),
+      table(['Branch', 'Items with known stock', 'Low-stock items', 'Active orders', 'Completed orders', 'Recorded payments'], records.map(branch => [
+        isCEO && selectedBranch === 'all' ? button(branch.name, () => { selectedBranch = branch.id; render(true); }) : branch.name,
+        String(branch.stock.filter(row => row.quantity !== null).length),
+        String(branch.stock.filter(row => row.quantity !== null && row.quantity <= row.threshold).length),
+        String(branch.orders.filter(active).length),
         String(branch.orders.filter(order => order.phase === 'completed').length),
         money(branch.orders.filter(order => order.paidAt).reduce((sum, order) => sum + order.total, 0)),
       ])));
@@ -672,11 +743,11 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
   function ordersView() {
     const filter = element('div', undefined, 'management-controls');
     const search = control(filter, 'Search orders', 'search', { type: 'search' });
-    const phase = control(filter, 'Status', 'phase', { values: [['active', 'Active orders'], ['', 'All statuses'], ...phases.map(value => [value, statusName(value)])] });
+    const phase = control(filter, 'Status', 'phase', { values: [['active', 'Active orders'], ['transfers', 'Transfers to verify'], ['', 'All statuses'], ...phases.map(value => [value, statusName(value)])], value: orderViewFilter });
     filter.append(button('Record order', orderEditor, 'management-primary'));
     const results = element('div');
     const show = () => {
-      const records = allOrders().filter(order => (!phase.value || (phase.value === 'active' ? active(order) : order.phase === phase.value))
+      const records = allOrders().filter(order => (!phase.value || (phase.value === 'active' ? active(order) : phase.value === 'transfers' ? awaitingTransfer(order) : order.phase === phase.value))
         && [order.id, order.customer, order.reference].join(' ').toLowerCase().includes(search.value.trim().toLowerCase()));
       results.replaceChildren(table(['Order', 'Customer', 'Branch', 'Created', 'Status', 'Total', 'Payment', 'Details'], records.map(order => [
         order.id.slice(0, 8).toUpperCase(), order.customer, data.branches.find(branch => branch.id === order.branch)?.name || order.branch, date(order.createdAt),
@@ -684,7 +755,7 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
       ])));
     };
     search.addEventListener('input', show);
-    phase.addEventListener('change', show);
+    phase.addEventListener('change', () => { orderViewFilter = phase.value; show(); });
     body.append(element('p', 'Online orders arrive here automatically. Record orders received in person or through WhatsApp with New order.'), filter, results); show();
   }
 
@@ -840,10 +911,7 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
     heading.textContent = temporary ? 'Set up sign-in' : view === 'password' ? 'Change password' : actions[view];
     menu.replaceChildren();
     if (!temporary) for (const key of sections) {
-      const item = withIcon(button(actions[key], () => {
-        const navigate = () => { setMenuOpen(false); view = key; render(true); };
-        if (exitProductDraft) exitProductDraft(navigate); else navigate();
-      }), sectionIcons[key]);
+      const item = withIcon(button(actions[key], () => navigateTo(key)), sectionIcons[key]);
       if (key === view) item.setAttribute('aria-current', 'page');
       menu.append(item);
     }
@@ -866,14 +934,28 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
         else announce('Could not refresh the records. Please retry.', true);
       })));
     }
+    header.classList.toggle('management-hero', !temporary && view === 'overview');
+    if (!temporary) headerActions.prepend(button('Quick search', quickSearch, 'management-quick-search'));
     body.replaceChildren(); savedTools.hidden = true;
     if (temporary || view === 'password') changePassword();
     else {
       if (data.limited || selected().some(branch => branch.limited)) body.append(element('p', 'This view reached its record limit. Totals cover the records loaded.', 'management-empty'));
       ({ overview, inventory, orders: ordersView, finance, history, accounts, settings, tools: storefrontTools })[view]();
     }
-    if (focus) heading.focus();
+    if (focus) {
+      heading.focus();
+      if (window.matchMedia('(prefers-reduced-motion: no-preference)').matches) {
+        body.getAnimations().forEach(animation => animation.cancel());
+        body.animate([{ opacity: 0.68, transform: 'translateY(5px)' }, { opacity: 1, transform: 'none' }],
+          { duration: 210, easing: 'ease-out' });
+      }
+    }
   }
   render();
-  return () => { closed = true; if (dialog.open) dialog.close(); };
+  document.addEventListener('keydown', onSearchShortcut);
+  return () => {
+    closed = true;
+    document.removeEventListener('keydown', onSearchShortcut);
+    if (dialog.open) dialog.close();
+  };
 }

@@ -468,3 +468,48 @@ section[id] { scroll-margin-top: 1rem; }
   .product-entry-footer { padding-bottom: max(.65rem, env(safe-area-inset-bottom)); }
   .product-entry-footer p:not(:empty) { flex-basis: 100%; }
 }
+
+/* Pharmacy Sage */
+.management {
+  --mg-primary: #a9c8ad;
+  --mg-border: #cadacb;
+  --mg-muted: #000;
+  --mg-focus: #28543a;
+  color: #000;
+  background: #fbfcfa;
+}
+.management-nav { background: #edf4eb; color: #000; border-inline-end: 1px solid var(--mg-border); }
+.management-brand small, .management-card strong { color: #000; }
+.management-menu button, .management #sign-out, .management-nav .management-menu-toggle { color: #000; border-color: #9bb09e; }
+.management-menu button[aria-current], .management-menu button:hover,
+.management-nav .management-menu-toggle[aria-expanded="true"] { background: #d6e8d6; }
+.management button.management-primary { color: #000; border-color: #607a62; }
+.management-nav button:focus-visible, .management :focus-visible { outline-color: var(--mg-focus); }
+.management-menu button[aria-current] { box-shadow: inset 3px 0 var(--mg-focus); }
+.management-hero {
+  margin-block-end: .5rem;
+  padding: clamp(1rem, 3.5vw, 2.5rem);
+  border: 1px solid var(--mg-border);
+  border-radius: 1rem;
+  background: #edf4eb;
+  box-shadow: 0 4px 14px #1b482810;
+}
+.management-hero h1 { font: 600 clamp(1.8rem, 4vw, 3.6rem)/1.08 Fraunces, Georgia, serif; }
+.management-card { border-block-start: 3px solid var(--mg-primary); }
+.management-tasks { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem; background: #f1f4ed; }
+.management-tasks h2, .management-tasks p { margin: 0; }
+.management-tasks button { margin-inline-start: auto; }
+.management-search-results { display: grid; gap: .4rem; }
+.management-search-results button { display: grid; text-align: start; gap: .15rem; }
+.management-search-results small { font-weight: 500; }
+@media (min-width: 901px) {
+  .management-nav { position: sticky; top: 0; align-self: start; height: 100dvh; overflow-y: auto; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .management :is(button, input, select) { transition: background-color 150ms ease, border-color 150ms ease; }
+  .management-dialog[open] { animation: sage-dialog-in 160ms ease-out; }
+  @keyframes sage-dialog-in {
+    from { opacity: .72; translate: 0 5px; }
+    to { opacity: 1; translate: 0 0; }
+  }
+}
