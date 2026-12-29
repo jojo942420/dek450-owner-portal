@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { request as httpsRequest } from 'node:https';
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 
 const businesses = ['dek450', 'pkgreen'];
@@ -38,18 +39,34 @@ function reply(response, status, data) {
   response.end(JSON.stringify(data));
 }
 
+export function requestJson(url, key, payload, timeout = 8000) {
+  return new Promise((resolve, reject) => {
+    const body = payload === undefined ? undefined : Buffer.from(JSON.stringify(payload));
+    const headers = { Authorization: 'Bearer ' + key, Accept: 'application/json' };
+    if (body) {
+      headers['Content-Type'] = 'application/json';
+      headers['Content-Length'] = body.length;
+    }
+    const request = httpsRequest(url, { method: body ? 'POST' : 'GET', headers,
+      signal: AbortSignal.timeout(timeout) }, async response => {
+      try {
+        if (response.statusCode < 200 || response.statusCode >= 300) {
+          response.resume();
+          throw Error('HTTP ' + response.statusCode);
+        }
+        resolve(parse(await readBody(response)));
+      } catch (error) { reject(error); }
+    });
+    request.on('error', reject);
+    request.end(body);
+  });
+}
+
 function provider(key) {
   return async (path, payload) => {
     try {
-      const response = await fetch('https://api.paystack.co/transaction/' + path, {
-        method: payload ? 'POST' : 'GET',
-        headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
-        body: payload ? JSON.stringify(payload) : undefined,
-        redirect: 'error',
-        signal: AbortSignal.timeout(8000),
-      });
-      const result = await response.json();
-      if (!response.ok || result.status !== true || !result.data) throw Error();
+      const result = await requestJson('https://api.paystack.co/transaction/' + path, key, payload);
+      if (result.status !== true || !result.data) throw Error();
       return result.data;
     } catch {
       throw fail(502, 'Paystack could not confirm this request.');

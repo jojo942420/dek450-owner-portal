@@ -1,3 +1,5 @@
+import { requestJson } from './service.mjs';
+
 const base = 'https://owner-setup.dek450pharm.com/paystack-test';
 const [action, merchant, orderId] = process.argv.slice(2);
 
@@ -11,14 +13,7 @@ async function run() {
     throw Error('The staging service token must be available in the server environment.');
   }
   async function request(path, body) {
-    const response = await fetch(base + path, {
-      method: body ? 'POST' : 'GET',
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-      body: body ? JSON.stringify(body) : undefined,
-      redirect: 'error', signal: AbortSignal.timeout(15000),
-    });
-    if (!response.ok) throw Error('Staging returned HTTP ' + response.status + '.');
-    const result = await response.json();
+    const result = await requestJson(base + path, token, body, 15000);
     if (result.mode !== 'test') throw Error('The response did not confirm Test Mode.');
     return result;
   }
