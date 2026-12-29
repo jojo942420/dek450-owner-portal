@@ -150,6 +150,7 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
   let selectedBranch = data.me.role === 'branch' ? data.me.branch : 'all';
   let busy = false;
   let closed = false;
+  let productLoad;
   const isCEO = data.me.role === 'ceo';
   const temporary = data.me.temporary;
   const sections = isCEO ? Object.keys(actions) : ['overview', 'inventory', 'orders', 'finance', 'history'];
@@ -374,8 +375,11 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
     body.append(comparison);
   }
 
-  function addProduct() {
-    const photos = [];
+  function addProduct(product, existing = []) {
+    productLoad = undefined;
+    const editing = Boolean(product);
+    const photos = existing;
+    let photosChanged = false;
     let dirty = false;
     let reading = false;
     const form = element('form', undefined, 'product-entry');
@@ -392,28 +396,33 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
     function required(section, label, name, options = {}) {
       return control(section, label + ' *', name, { ...options, required: true });
     }
-    const name = required(details, 'Product name', 'name', { maxLength: 120 });
-    const sku = required(details, 'SKU', 'id', { maxLength: 90 });
+    const name = required(details, 'Product name', 'name', { maxLength: 120, value: product?.name });
+    const sku = required(details, 'SKU', 'id', { maxLength: 90, value: product?.id });
+    sku.readOnly = editing;
     sku.pattern = '[a-z0-9]+(?:-[a-z0-9]+)*';
     sku.autocapitalize = 'none';
     sku.spellcheck = false;
-    const help = element('small', 'Use a unique code with lowercase letters, numbers and hyphens.');
+    const help = element('small', editing ? 'This code identifies the existing product.' : 'Use a unique code with lowercase letters, numbers and hyphens.');
     help.id = 'product-sku-help';
     sku.setAttribute('aria-describedby', help.id);
     sku.closest('label').append(help);
-    const category = required(details, 'Category', 'category', { maxLength: 80 });
+    const category = required(details, 'Category', 'category', { maxLength: 80, value: product?.category });
     const categories = element('datalist');
     categories.id = 'entry-categories';
     categories.append(...[...new Set(data.products.map(product => product.category))].sort().map(value => new Option(value)));
     category.setAttribute('list', categories.id);
     details.append(categories);
-    control(details, 'Description (optional)', 'description', { type: 'textarea', maxLength: 800 });
-    const pricePanel = panel(left, 'Price', 'Selling price in Ghana cedis.');
-    const price = required(pricePanel, 'Price (GH₵)', 'price', { type: 'number', min: '0.01', max: '1000000', step: '0.01' });
-    price.inputMode = 'decimal';
-    price.addEventListener('blur', () => {
-      if (price.value && price.validity.valid) price.value = Number(price.value).toFixed(2);
-    });
+    control(details, 'Brand (optional)', 'brand', { maxLength: 80, value: product?.brand });
+    control(details, 'Pack size (optional)', 'pack', { maxLength: 100, value: product?.pack });
+    control(details, 'Description (optional)', 'description', { type: 'textarea', maxLength: 800, value: product?.description });
+    if (!editing) {
+      const pricePanel = panel(left, 'Price', 'Selling price in Ghana cedis.');
+      const price = required(pricePanel, 'Price (GH₵)', 'price', { type: 'number', min: '0.01', max: '1000000', step: '0.01' });
+      price.inputMode = 'decimal';
+      price.addEventListener('blur', () => {
+        if (price.value && price.validity.valid) price.value = Number(price.value).toFixed(2);
+      });
+    }
     const media = panel(right, 'Product images', 'Optional. The first image becomes the storefront cover.');
     const drop = element('div', undefined, 'product-entry-drop');
     const picker = element('input');
@@ -428,14 +437,16 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
     const gallery = element('ol', undefined, 'product-entry-images');
     gallery.setAttribute('aria-label', 'Product images in display order');
     media.append(drop, uploadStatus, gallery);
-    const inventory = panel(right, 'Inventory', 'Set the price and opening stock for one branch.');
-    required(inventory, 'Branch', 'branch', { values: [['', 'Choose a branch'], ...data.branches.map(branch => [branch.id, branch.name])],
-      value: selectedBranch === 'all' ? '' : selectedBranch });
-    required(inventory, 'Stock quantity', 'quantity', { type: 'number', min: '0', max: '999999', step: '1' }).inputMode = 'numeric';
-    inventory.append(element('small', 'Use 0 for out of stock. Other branches can be set up in Products & stock.'));
+    if (!editing) {
+      const inventory = panel(right, 'Inventory', 'Set the price and opening stock for one branch.');
+      required(inventory, 'Branch', 'branch', { values: [['', 'Choose a branch'], ...data.branches.map(branch => [branch.id, branch.name])],
+        value: selectedBranch === 'all' ? '' : selectedBranch });
+      required(inventory, 'Stock quantity', 'quantity', { type: 'number', min: '0', max: '999999', step: '1' }).inputMode = 'numeric';
+      inventory.append(element('small', 'Use 0 for out of stock. Other branches can be set up in Products & stock.'));
+    }
     const listing = panel(right, 'Storefront', 'Review retail eligibility before enabling online orders.');
-    control(listing, 'Visibility', 'visible', { values: [['yes', 'Shown in the store'], ['no', 'Hidden from the store']] });
-    control(listing, 'Ordering', 'online', { values: [['no', 'Catalogue only'], ['yes', 'Allow online orders']] });
+    control(listing, 'Visibility', 'visible', { values: [['yes', 'Shown in the store'], ['no', 'Hidden from the store']], value: product?.visible === false ? 'no' : 'yes' });
+    control(listing, 'Ordering', 'online', { values: [['no', 'Catalogue only'], ['yes', 'Allow online orders']], value: product?.online ? 'yes' : 'no' });
     grid.append(left, right);
     const footer = element('div', undefined, 'product-entry-footer');
     const feedback = element('p', '', 'management-status');
@@ -446,8 +457,8 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
     footer.append(feedback, button('Cancel', () => exitProductDraft(closeForm)), saveButton);
     form.append(grid, footer);
     const close = button('×', () => exitProductDraft(closeForm), 'product-entry-close');
-    close.setAttribute('aria-label', 'Close add product');
-    heading.textContent = 'Add product';
+    close.setAttribute('aria-label', editing ? 'Close edit product' : 'Close add product');
+    heading.textContent = editing ? 'Edit product' : 'Add product';
     headerActions.replaceChildren(close);
     body.replaceChildren(form);
     announce('');
@@ -486,7 +497,9 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
       gallery.replaceChildren(...photos.map((photo, index) => {
         const row = element('li');
         const preview = element('img');
-        preview.src = 'data:image/jpeg;base64,' + photo.content;
+        if (photo.content) preview.src = 'data:image/jpeg;base64,' + photo.content;
+        else if (photo.image) preview.src = photo.image;
+        else preview.hidden = true;
         preview.alt = '';
         const meta = element('div');
         meta.append(element('strong', photo.name), element('small', index === 0 ? 'Cover image' : 'Image ' + (index + 1)));
@@ -494,10 +507,12 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
         for (const [label, offset] of [['Move up', -1], ['Move down', 1], ['Remove', 0]]) {
           const next = index + offset;
           const action = button(label, () => {
+            if (busy || reading) return;
             if (offset) [photos[index], photos[next]] = [photos[next], photos[index]];
             else photos.splice(index, 1);
-            dirty = true;
-            showPhotos(Math.min(next, photos.length - 1));
+            dirty = photosChanged = true;
+            if (photos.length) showPhotos(Math.min(next, photos.length - 1));
+            else { showPhotos(); browse.focus(); }
             uploadStatus.textContent = offset ? photo.name + ' moved to position ' + (next + 1) + '.' : photo.name + ' removed.';
           });
           action.setAttribute('aria-label', label + ' image ' + (index + 1) + ': ' + photo.name);
@@ -507,7 +522,7 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
         row.append(preview, meta, actions);
         return row;
       }));
-      if (focusIndex >= 0 || !photos.length) (gallery.children[focusIndex]?.querySelector('button:not(:disabled)') || browse).focus();
+      if (focusIndex >= 0) (gallery.children[focusIndex]?.querySelector('button:not(:disabled)') || browse).focus();
     }
     async function addImages(files) {
       if (reading || busy || !files.length) return;
@@ -540,7 +555,7 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
               }
               if (!content || content.length > 300000) throw new Error('Image too large');
               photos.push({ name: file.name, content });
-              dirty = true;
+              dirty = photosChanged = true;
             } finally { bitmap.close(); }
           } catch {
             failures.push(file.name + ': could not prepare this image. Choose another file.');
@@ -551,6 +566,7 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
         uploadStatus.dataset.error = String(failures.length > 0);
       } finally { reading = false; saveButton.disabled = browse.disabled = false; }
     }
+    showPhotos();
     picker.addEventListener('change', () => {
       const files = [...picker.files];
       picker.value = '';
@@ -568,31 +584,42 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
       if (reading || busy) return;
       const fields = Object.fromEntries(new FormData(form));
       if (!name.value.trim() || !category.value.trim()) { feedback.textContent = 'Enter a product name and category.'; (name.value.trim() ? category : name).focus(); return; }
-      feedback.textContent = 'Saving product and branch stock…';
-      const saved = await submit({ action: 'product', create: true, version: 0, id: fields.id, name: fields.name,
-        category: fields.category, description: fields.description, online: fields.online === 'yes', visible: fields.visible === 'yes',
-        initialStock: { branch: fields.branch, price: currencyField(fields.price), quantity: Number(fields.quantity) },
-        photos: photos.map(photo => photo.content),
-      }, 'Product and branch stock saved.');
+      feedback.dataset.error = 'false';
+      feedback.textContent = editing ? 'Saving product…' : 'Saving product and branch stock…';
+      const { branch, price, quantity, ...details } = fields;
+      const change = { ...details, action: 'product', create: !editing, version: product?.version ?? 0,
+        online: fields.online === 'yes', visible: fields.visible === 'yes',
+      };
+      if (!editing) {
+        change.initialStock = { branch, price: currencyField(price), quantity: Number(quantity) };
+        change.photos = photos.map(photo => photo.content);
+      } else if (photosChanged) {
+        change.photoEdits = photos.map(photo => photo.slot ?? photo.content);
+      }
+      const saved = await submit(change, editing ? 'Product saved. The storefront now uses this update.' : 'Product and branch stock saved.');
       if (!saved) { feedback.textContent = status.textContent; feedback.dataset.error = 'true'; }
       else if (form.isConnected) closeForm();
     });
   }
 
-  function productEditor(product) {
-    open(product ? 'Edit product' : 'Add product', 'Save product', form => {
-      const code = control(form, 'Product code', 'id', { value: product?.id, required: true, maxLength: 90 });
-      code.readOnly = !!product;
-      code.pattern = '[a-z0-9]+(?:-[a-z0-9]+)*';
-      control(form, 'Product name', 'name', { value: product?.name, required: true, maxLength: 120 });
-      control(form, 'Category', 'category', { value: product?.category, required: true, maxLength: 80 });
-      control(form, 'Brand', 'brand', { value: product?.brand, maxLength: 80 });
-      control(form, 'Pack size', 'pack', { value: product?.pack, maxLength: 100 });
-      control(form, 'Description', 'description', { type: 'textarea', value: product?.description, maxLength: 800 });
-      control(form, 'Storefront visibility', 'visible', { values: [['yes', 'Shown in the store'], ['no', 'Hidden from the store']], value: product?.visible === false ? 'no' : 'yes' });
-      control(form, 'Storefront ordering', 'online', { values: [['no', 'Enquiries only'], ['yes', 'Allow online orders']], value: product?.online ? 'yes' : 'no' });
-      form.append(element('p', 'Enable online ordering only after confirming the product is suitable for retail checkout and the branch price and stock are correct.'));
-    }, form => submit({ ...Object.fromEntries(form), online: form.get('online') === 'yes', visible: form.get('visible') === 'yes', action: 'product', create: !product, version: product?.version ?? 0 }, 'Product saved. The storefront now uses this update.'));
+  async function productEditor(product) {
+    if (closed || busy || exitProductDraft) return;
+    if (dialog.open) dialog.close();
+    const request = Symbol();
+    productLoad = request;
+    announce('Loading product images…');
+    try {
+      const gallery = await save({ action: 'product-photos', id: product.id, version: product.version });
+      if (closed || productLoad !== request) return;
+      addProduct({ ...product, online: gallery.online }, gallery.photos.map(({ image }, slot) => ({
+        slot, name: 'Existing image ' + (slot + 1),
+        image: image ? new URL(image, 'https://dek450pharm.com/').href : '',
+      })));
+    } catch (failure) {
+      if (closed || productLoad !== request) return;
+      if (failure.status === 401) onExpired('Sign in again to continue.');
+      else announce(failure.message || 'Could not load product images. Reopen the product to try again.', true);
+    }
   }
   function stockEditor(branch, product, row) {
     open(product.name + ' · ' + branch.name, isCEO ? 'Save price and stock' : 'Save stock', form => {
@@ -612,7 +639,7 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
     const categories = [...new Set(data.products.map(item => item.category))].sort();
     const category = control(filters, 'Category', 'category', { values: [['', 'All categories'], ...categories.map(item => [item, item])] });
     const stock = control(filters, 'Stock status', 'status', { values: [['', 'All stock statuses'], ...['In stock', 'Low stock', 'Out of stock', 'Unrecorded'].map(item => [item, item])] });
-    if (isCEO) filters.append(button('Add product', addProduct, 'management-primary'));
+    if (isCEO) filters.append(button('Add product', () => addProduct(), 'management-primary'));
     const results = element('div');
     const show = () => {
       const query = search.value.trim().toLowerCase();
@@ -623,7 +650,7 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
           || ![item.name, item.id, item.brand].join(' ').toLowerCase().includes(query)) return [];
         const controls = element('div', undefined, 'management-row-actions');
         controls.append(button(isCEO ? 'Edit price & stock' : 'Edit stock', () => stockEditor(branch, item, row)));
-        if (isCEO) controls.append(button('Edit details', () => productEditor(item)));
+        if (isCEO) controls.append(button('Edit product', () => productEditor(item)));
         return [[productCell(item.name, item.image), item.category, branch.name, row.price === null ? 'Unconfirmed' : money(row.price), row.quantity ?? '—', badge(stockFlag(row)), controls]];
       }));
       results.replaceChildren(table(['Product', 'Category', 'Branch', 'Price', 'Quantity', 'Stock status', 'Actions'], rows));
@@ -907,6 +934,7 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
   }
   function render(focus = false) {
     if (closed) return;
+    productLoad = undefined;
     exitProductDraft = undefined;
     heading.textContent = temporary ? 'Set up sign-in' : view === 'password' ? 'Change password' : actions[view];
     menu.replaceChildren();
