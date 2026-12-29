@@ -35,6 +35,7 @@ test('isolates merchants and records only a matching test payment once', async t
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
   const base = 'http://127.0.0.1:' + server.address().port + '/v1/';
+  assert.deepEqual(await (await fetch('http://127.0.0.1:' + server.address().port + '/paystack-test/healthz')).json(), { mode: 'test' });
   const authenticated = { Authorization: 'Bearer ' + accounts.dek450.internalToken };
   assert.equal((await fetch(base + 'pkgreen/orders/A1', { headers: authenticated })).status, 401);
   const payload = { orderId: 'A1', amount: 2500, email: 'test@example.test' };

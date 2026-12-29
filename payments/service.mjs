@@ -60,7 +60,9 @@ function provider(key) {
 export function handler({ accounts, orders }) {
   return async (request, response) => {
     try {
-      const { pathname } = new URL(request.url, 'http://localhost');
+      const { pathname: incomingPath } = new URL(request.url, 'http://localhost');
+      const mount = '/paystack-test';
+      const pathname = incomingPath.startsWith(mount + '/') ? incomingPath.slice(mount.length) : incomingPath;
       if (request.method === 'GET' && pathname === '/healthz') return reply(response, 200, { mode: 'test' });
       const [, merchant, action, id] = /^\/v1\/(dek450|pkgreen)\/(checkout|orders|webhook)(?:\/([^/]+))?$/.exec(pathname) || [];
       const account = accounts[merchant];
