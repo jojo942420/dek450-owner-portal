@@ -9,3 +9,7 @@ This is a test-only Node.js service for Spaceship, with separate credentials and
 5. Run `npm test` for local fixture checks. Before any production cutover, test signed callbacks against Paystack and MySQL, connect the service to the authoritative order records, and validate successful, failed and abandoned checkout and duplicate notifications. This service intentionally rejects live keys.
 
 While the automatic integration is in testing, create each confirmed order invoice in the matching Paystack dashboard after that merchant is activated. Include the website order reference. Match the successful transaction and amount in Paystack before recording payment and dispatching.
+
+## Hosted sandbox check
+
+Run from an authorized server environment with the merchant's existing staging token. For each merchant, use a new ID such as `smoke-dek450-01` and run `node smoke.mjs initialize dek450 smoke-dek450-01`. The command creates a test-only checkout for GHS 100. Open the returned checkout URL and complete it with Paystack's published test card details. Then run `node smoke.mjs status dek450 smoke-dek450-01`. The check passes only when the hosted ledger returns `paid` for that exact order. Repeat with `pkgreen` and a new order ID. The script never prints a token or needs a live API key.
