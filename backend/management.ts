@@ -90,8 +90,10 @@ async function getRows<T>(name: string, ids: string[]) {
   return (await Promise.all(slices.map(slice => db.get<T>(name, slice, { consistent: true })))).flat();
 }
 
-async function coverUrls(products: Product[]) {
-  const paths = [...new Set(products.flatMap(product => product.photos?.slice(0, 1) ?? []))];
+const originalPhoto = '@catalogue-cover';
+
+async function photoUrls(photos: string[]) {
+  const paths = [...new Set(photos.filter(path => path !== originalPhoto))];
   if (!paths.length) return new Map<string, string>();
   const results = await Promise.allSettled(Array.from({ length: Math.ceil(paths.length / 50) }, (_, index) =>
     storage.url(paths.slice(index * 50, (index + 1) * 50))));
@@ -112,6 +114,29 @@ function productPhotos(value: unknown, id: string) {
   });
 }
 
+function coverImage(photos: string[] | undefined, urls: Map<string, string>, original?: string) {
+  if (photos === undefined || photos[0] === originalPhoto) return original;
+  return urls.get(photos[0]) ?? '';
+}
+
+function editProductPhotos(value: unknown, existing: string[], id: string) {
+  if (!Array.isArray(value) || value.length > 5) return invalid('Choose up to five product images.');
+  const used = new Set<number>();
+  const files: ReturnType<typeof productPhotos> = [];
+  const photos = value.map(entry => {
+    if (typeof entry === 'number') {
+      if (!Number.isInteger(entry) || entry < 0 || entry >= existing.length || used.has(entry))
+        return invalid('Reload the product before editing its images.');
+      used.add(entry);
+      return existing[entry];
+    }
+    const [file] = productPhotos([entry], id);
+    files.push(file);
+    return file.path;
+  });
+  return { photos, files };
+}
+
 export function createCatalogue(storefrontFile: (name: 'catalog.json' | 'availability.json') => Promise<unknown>) {
   let base: { items: BaseItem[]; availability: Record<string, unknown>; expires: number } | undefined;
   async function baseline() {
@@ -126,6 +151,12 @@ export function createCatalogue(storefrontFile: (name: 'catalog.json' | 'availab
     id: item.id, name: item.name, brand: item.brand || '', category: item.category,
     pack: item.pack || '', description: item.searchText || '', version: 0,
   });
+  async function productImage(id: string) {
+    return (await baseline()).items.find(item => item.id === id)?.image;
+  }
+  async function existingPhotos(product: Product) {
+    return product.photos ?? (await productImage(product.id) ? [originalPhoto] : []);
+  }
   async function getProduct(id: string) {
     const [saved] = await db.get<Product>(productsTable, [id], { consistent: true });
     if (saved) return saved;
@@ -166,12 +197,12 @@ export function createCatalogue(storefrontFile: (name: 'catalog.json' | 'availab
       if (item.visible === false) records.delete(item.id);
       else if (baseItems.has(item.id) || item.visible === true || item.online === true) records.set(item.id, { ...item, online: item.online === true });
     }
-    const covers = await coverUrls([...records.values()]);
+    const covers = await photoUrls([...records.values()].flatMap(product => product.photos?.slice(0, 1) ?? []));
     const items = [...records.values()].map(({ id, name, brand, category, pack, description, online, photos }) => {
       const baseItem = baseItems.get(id);
       const { image, label, alt, ingredients } = baseItem ?? {};
       return { id, name, brand, category, pack, description, searchText: description, online: online === true,
-        retailPickup: online === true, image: (photos?.[0] && covers.get(photos[0])) || image,
+        retailPickup: online === true, image: coverImage(photos, covers, image),
         label, alt, ingredients, hasPage: Boolean(baseItem) };
     });
     const ids = items.map(item => item.id);
@@ -199,7 +230,7 @@ export function createCatalogue(storefrontFile: (name: 'catalog.json' | 'availab
     return { items, published };
   }
 
-  return { baseline, original, getProduct, baseStock, getStock, managedProducts, publicCatalogue, assistantCatalogue };
+  return { baseline, original, getProduct, productImage, existingPhotos, baseStock, getStock, managedProducts, publicCatalogue, assistantCatalogue };
 }
 
 export function managementRoutes(
@@ -209,7 +240,7 @@ export function managementRoutes(
   throttle: (key: string, limit: number) => Promise<boolean>,
   catalogue = createCatalogue(storefrontFile)
 ) {
-  const { baseline, original, getProduct, getStock, managedProducts, publicCatalogue } = catalogue;
+  const { baseline, original, getProduct, productImage, existingPhotos, getStock, managedProducts, publicCatalogue } = catalogue;
   function write(name: string, row: { id: string; version: number }, value: Record<string, unknown>) {
     const next = { ...value, id: row.id, version: row.version + 1 };
     return row.version === 0 ? db.tx.add(name, [next]) : db.tx.update(name, [{
@@ -262,10 +293,10 @@ export function managementRoutes(
         actor.role === 'ceo' ? readAll<{ id: string; at: string; by: string; action: string; branch: string }>('pharmacy_management_activity', 300) : Promise.resolve({ items: [], truncated: false }),
       ]);
       const products = new Map(snapshot.items.map(item => [item.id, { ...original(item), image: item.image }]));
-      const covers = await coverUrls(managed.items);
+      const covers = await photoUrls(managed.items.flatMap(product => product.photos?.slice(0, 1) ?? []));
       for (const item of managed.items) {
         const { photos, ...details } = item;
-        products.set(item.id, { ...details, image: (photos?.[0] && covers.get(photos[0])) || products.get(item.id)?.image });
+        products.set(item.id, { ...details, image: coverImage(photos, covers, products.get(item.id)?.image) });
       }
       const sharedCode = actor.role === 'ceo' && Boolean(await configuredSignInCode().catch(() => null));
       const stockByBranch = await Promise.all(data.map(({ branch }) => getStock(branch, [...products.keys()])));
@@ -346,6 +377,19 @@ export function managementRoutes(
         await db.transact([result, audit(prior ? 'Staff account updated' : 'Staff account created', actor, isBranch(raw.branch) ? raw.branch : undefined)]);
         return reply({ saved: true });
       }
+      if (raw.action === 'product-photos') {
+        ceo(actor);
+        const product = await getProduct(slug(raw.id));
+        if (!product || product.version !== version(raw.version))
+          return error('This product has changed. Refresh the catalogue and reopen it.', 409);
+        const photos = await existingPhotos(product);
+        const urls = await photoUrls(photos);
+        const baseImage = photos.includes(originalPhoto) ? await productImage(product.id) : undefined;
+        return reply({
+          online: product.online === true,
+          photos: photos.map(path => ({ image: (path === originalPhoto ? baseImage : urls.get(path)) ?? '' })),
+        });
+      }
       if (raw.action === 'product') {
         ceo(actor);
         const id = slug(raw.id);
@@ -360,7 +404,11 @@ export function managementRoutes(
         const price = startingBranch ? integer(stockData.price, 'Price', 1, 100000000) : null;
         const quantity = startingBranch ? integer(stockData.quantity, 'Quantity', 0, 999999) : null;
         if (prior && raw.photos !== undefined) return error('This image upload is only available when adding a product.', 400);
-        const files = productPhotos(raw.photos, id);
+        if (!prior && raw.photoEdits !== undefined) return error('Save the new product before editing its existing images.', 400);
+        const edits = prior && raw.photoEdits !== undefined
+          ? editProductPhotos(raw.photoEdits, await existingPhotos(prior), id) : undefined;
+        const files = edits?.files ?? productPhotos(raw.photos, id);
+        const photos = edits?.photos ?? (files.length ? files.map(file => file.path) : undefined);
         const details = {
           name: field(raw.name, 'Name', 120, true), category: field(raw.category, 'Category', 80, true),
           brand: field(raw.brand, 'Brand', 80), pack: field(raw.pack, 'Pack size', 100),
@@ -376,7 +424,7 @@ export function managementRoutes(
           }
         }
         const productWrite = write(productsTable, { id, version: current }, {
-          ...details, ...(files.length ? { photos: files.map(file => file.path) } : {}),
+          ...details, ...(photos !== undefined ? { photos } : {}),
         });
         const stockWrites = startingBranch ? [write(table(startingBranch, 'stock'), { id, version: 0 }, {
           price, quantity, threshold: 5, updatedAt: today(), by: actor.name,
