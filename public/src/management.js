@@ -969,6 +969,7 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
     else {
       if (data.limited || selected().some(branch => branch.limited)) body.append(element('p', 'This view reached its record limit. Totals cover the records loaded.', 'management-empty'));
       ({ overview, pos:()=>{
+        const switchStore=element('a','Open PK Green POS ↗');switchStore.href='https://br-wild-truth-bd6upfbt-pkcounter.compute.c-8.us-east-2.aws.neon.tech/';switchStore.target='_blank';switchStore.rel='noopener';body.append(switchStore);
         if(selectedBranch==='all')return body.append(element('p','Choose a branch to begin.'));
         mountTill(body,{...selected()[0],cashier:data.me.name},data.products,save,refresh);
       }, inventory, orders: ordersView, finance, history, accounts, settings, tools: storefrontTools })[view]();
