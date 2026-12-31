@@ -6,7 +6,7 @@ const active = order => !['completed', 'cancelled'].includes(order.phase);
 const stockFlag = row => row.quantity === null ? 'Unrecorded' : row.quantity === 0 ? 'Out of stock' : row.quantity <= row.threshold ? 'Low stock' : 'In stock';
 const filterDate = (days, value) => value && Date.parse(value) >= Date.now() - Number(days) * 86400000;
 const phases = ['received', 'confirmed', 'preparing', 'ready', 'dispatched', 'completed', 'cancelled'];
-const actions = { overview: 'Overview', inventory: 'Products & stock', orders: 'Orders', finance: 'Finance', history: 'Activity', accounts: 'Branch accounts', settings: 'Branch settings', tools: 'Assistant learning' };
+const actions = { overview: 'Overview', pos:'Point of sale', inventory: 'Products & stock', orders: 'Orders', finance: 'Finance', history: 'Activity', accounts: 'Branch accounts', settings: 'Branch settings', tools: 'Assistant learning' };
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -32,7 +32,7 @@ function withIcon(control, icon) {
   control.prepend(img);
   return control;
 }
-const sectionIcons = { overview: 'grid', inventory: 'package', orders: 'clipboard', finance: 'bar-chart-2',
+const sectionIcons = { overview: 'grid', pos:'clipboard', inventory: 'package', orders: 'clipboard', finance: 'bar-chart-2',
   history: 'activity', accounts: 'users', settings: 'settings', tools: 'globe' };
 
 function productCell(name, imagePath) {
@@ -153,7 +153,7 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
   let productLoad;
   const isCEO = data.me.role === 'ceo';
   const temporary = data.me.temporary;
-  const sections = isCEO ? Object.keys(actions) : ['overview', 'inventory', 'orders', 'finance', 'history'];
+  const sections = isCEO ? Object.keys(actions) : ['overview', 'pos', 'inventory', 'orders', 'finance', 'history'];
   const frame = element('div', undefined, 'management');
   const nav = element('nav', undefined, 'management-nav');
   nav.setAttribute('aria-label', 'Management sections');
@@ -968,7 +968,10 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
     if (temporary || view === 'password') changePassword();
     else {
       if (data.limited || selected().some(branch => branch.limited)) body.append(element('p', 'This view reached its record limit. Totals cover the records loaded.', 'management-empty'));
-      ({ overview, inventory, orders: ordersView, finance, history, accounts, settings, tools: storefrontTools })[view]();
+      ({ overview, pos:()=>{
+        if(selectedBranch==='all')return body.append(element('p','Choose a branch to begin.'));
+        mountTill(body,{...selected()[0],cashier:data.me.name},data.products,save,refresh);
+      }, inventory, orders: ordersView, finance, history, accounts, settings, tools: storefrontTools })[view]();
     }
     if (focus) {
       heading.focus();
@@ -986,4 +989,117 @@ export function mountManagement({ root, read, save, initial, onSignOut, onExpire
     document.removeEventListener('keydown', onSearchShortcut);
     if (dialog.open) dialog.close();
   };
+}
+
+function mountTill(root,branch,products,save,refresh,brand='DEK450 Pharmacy'){
+  const box=document.createElement('section');
+  root.append(box);
+  const panel=box.attachShadow({mode:'open'});
+  panel.innerHTML=`<style>
+  :host{display:block;min-width:0;color:#142e2b;font:15px system-ui}
+  *{box-sizing:border-box}main{display:grid;grid-template-columns:1.3fr minmax(290px,1fr);gap:16px}
+  article,aside{min-width:0;background:white;padding:18px;border:1px solid #dce6e1;border-radius:14px}
+  button,input,select{font:inherit;color:inherit;padding:11px;border:1px solid #cbd9d3;background:white;border-radius:8px;max-width:100%}
+  button{cursor:pointer;font-weight:600}button:hover{background:#e7f4ec}button:disabled{opacity:.52;cursor:default}
+  input,select{width:100%}h3{margin:0 0 14px;font-size:19px}small{display:block;color:#536c64;margin:5px 0}
+  #items{max-height:52vh;overflow:auto}#items button{display:block;width:100%;text-align:left;border:0;border-radius:0;border-bottom:1px solid #e1ebe6;padding:14px 4px;overflow-wrap:anywhere}
+  #items button::after{content:'＋';float:right;margin-top:-35px;color:#126c54;font-size:21px}
+  #items button{padding-right:26px}#items button::after{margin-right:-24px}
+  #pay{background:#075744;color:white;width:100%;margin-top:15px;min-height:50px}
+  #cart>div{border-bottom:1px solid #dae4df;padding:10px 0;overflow-wrap:anywhere}
+  #cart button{min-width:40px}strong{display:block;font-size:24px;margin:18px 0}
+  label{display:block;margin-top:9px}p{line-height:1.5}#note{color:#8c411f}
+  @media(max-width:850px){main{grid-template-columns:100%}#items{max-height:28vh}article,aside{padding:12px}}
+  </style><main><article><h3></h3><input type=search id=q placeholder="Search or scan product code" aria-label="Search or scan product code"><div id=items></div></article>
+  <aside><h3>Current sale</h3><div id=cart></div><strong></strong>
+  <label>Payment received<select id=method><option>Cash</option><option>Mobile money</option><option>Card</option><option>Split</option></select></label>
+  <div id=parts hidden></div><small>Record only payments already received.</small>
+  <label>Receipt width<select id=paper><option>80 mm</option><option>58 mm</option></select></label>
+  <button id=pay>Complete sale</button><p role=status id=note></p><div id=history></div></aside></main>`;
+  const el=s=>panel.querySelector(s),q=el('#q'),note=el('#note'),pay=el('#pay'),method=el('#method');
+  const money=n=>'GH₵ '+(n/100).toFixed(2);
+  const catalog=new Map(products.map(p=>[p.id,p]));
+  const stock=branch.stock.filter(r=>catalog.has(r.id)&&Number.isInteger(r.quantity)&&r.quantity>0&&Number.isInteger(r.price)&&r.price>0);
+  const cart=new Map(),methods=['Cash','Mobile money','Card'];
+  const key='counter-v1/'+brand+'/'+branch.id+'/'+branch.cashier;
+  const make=(tag,text,parent)=>{const n=document.createElement(tag);n.textContent=text;parent.append(n);return n};
+  const btn=(label,parent,fn)=>{const b=make('button',label,parent);b.type='button';b.onclick=fn;return b};
+  const inputs=methods.map(m=>{const input=make('input','',make('label',m,el('#parts')));input.type='number';input.min='0';input.step='0.01';return input});
+  let pending=null,total=0;
+  try{pending=JSON.parse(sessionStorage.getItem(key))}catch{}
+  el('h3').textContent=branch.name+' · Counter';
+  const code=r=>[r.id,catalog.get(r.id).barcode].filter(Boolean).map(x=>String(x).toLowerCase());
+  function change(r,delta){
+    if(pending)return;
+    const n=(cart.get(r.id)?.quantity||0)+delta;
+    if(n>Math.min(999,r.quantity)||(!cart.has(r.id)&&cart.size>=12)){note.textContent='Check stock or the 12-item limit.';return}
+    if(n)cart.set(r.id,{id:r.id,price:r.price,quantity:n});else cart.delete(r.id);
+    note.textContent='';q.value='';draw();search();q.focus();
+  }
+  function search(){
+    const term=q.value.trim().toLowerCase(),list=el('#items');list.replaceChildren();
+    const rows=stock.filter(r=>code(r).some(c=>c.includes(term))||catalog.get(r.id).name.toLowerCase().includes(term));
+    for(const r of rows.slice(0,60)){
+      const b=btn(catalog.get(r.id).name,list,()=>change(r,1));
+      make('small',money(r.price)+'  ·  '+r.quantity+' in stock',b);
+    }
+    if(!rows.length)make('p','No matching stock with a confirmed price.',list);
+  }
+  q.oninput=search;q.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();const rows=stock.filter(r=>code(r).includes(q.value.trim().toLowerCase()));if(rows.length===1)change(rows[0],1);else note.textContent='Select a matching item.'}};
+  function draw(){
+    const list=el('#cart');list.replaceChildren();total=0;
+    if(!cart.size)make('small','Add an item to begin.',list);
+    for(const l of cart.values()){
+      const r=stock.find(x=>x.id===l.id),line=make('div',catalog.get(l.id)?.name||l.id,list);
+      make('small',l.quantity+' × '+money(l.price)+' = '+money(l.price*l.quantity),line);
+      if(!pending){btn('−',line,()=>change(r,-1));btn('+',line,()=>change(r,1))}
+      total+=l.price*l.quantity;
+    }
+    el('strong').textContent=money(total);pay.disabled=!total;
+    el('#parts').hidden=method.value!=='Split';
+    method.disabled=q.disabled=!!pending;inputs.forEach(i=>i.disabled=!!pending);
+    pay.textContent=pending?'Retry same sale':'Complete sale';
+  }
+  method.onchange=draw;
+  function print(s){
+    const win=window.open('','_blank');if(!win){note.textContent='Allow pop-ups to print.';return}
+    const doc=win.document;doc.title=s.reference;
+    make('style','@page{margin:2mm}body{width:'+(el('#paper').value==='58 mm'?48:70)+'mm;font:12px monospace;overflow-wrap:anywhere;margin:0}h2{font-size:16px}',doc.head);
+    make('h2',brand,doc.body);
+    for(const t of [branch.name,s.reference,new Date(s.createdAt).toLocaleString('en-GH',{timeZone:'Africa/Accra'}),...s.lines.map(l=>l.name+' · '+l.quantity+' × '+money(l.price)+' = '+money(l.quantity*l.price)),'Total '+money(s.total),s.refundAt?'Refund recorded':s.paidAt?'Paid · '+s.payment:'Payment unconfirmed'])make('p',t,doc.body);
+    win.print();
+  }
+  function history(){
+    const h=el('#history');h.replaceChildren();
+    for(const s of branch.orders.filter(o=>o.ticket).sort((a,b)=>b.createdAt.localeCompare(a.createdAt)).slice(0,5))
+      btn('Print '+s.reference+' · '+money(s.total),h,()=>print(s));
+  }
+  pay.onclick=async()=>{
+    if(!navigator.onLine){note.textContent='Reconnect to complete the sale.';return}
+    if(!pending){
+      const tender=Object.fromEntries(methods.map((m,i)=>[m,method.value==='Split'?Math.round(100*Number(inputs[i].value)):method.value===m?total:0]));
+      if(inputs.some(i=>method.value==='Split'&&!i.validity.valid)||Object.values(tender).reduce((a,b)=>a+b,0)!==total){note.textContent='Payments must equal the total.';return}
+      const request={action:'pos-sale',id:crypto.randomUUID(),branch:branch.id,lines:[...cart.values()],tender};
+      try{sessionStorage.setItem(key,JSON.stringify(request))}catch{note.textContent='Allow session storage to continue.';return}
+      pending=request;
+    }
+    draw();pay.disabled=true;note.textContent='Saving…';
+    try{
+      const result=await save(pending);
+      if(result?.sale?.id!==pending.id)throw Error();
+      sessionStorage.removeItem(key);pending=null;cart.clear();
+      branch.orders=[result.sale,...branch.orders.filter(s=>s.id!==result.sale.id)];history();
+      note.textContent='Sale saved. Refreshing stock…';
+      try{await refresh()}catch{note.textContent='Sale saved. Refresh before selling again.'}
+    }catch(e){
+      if([400,422].includes(e.status)){sessionStorage.removeItem(key);pending=null;cart.clear();note.textContent='Sale rejected. Refresh stock and check prices.'}
+      else note.textContent='Unconfirmed. Check Orders or retry this same sale.';
+      draw();
+    }
+  };
+  if(pending){
+    pending.lines.forEach(l=>cart.set(l.id,l));method.value='Split';methods.forEach((m,i)=>inputs[i].value=pending.tender[m]/100);
+    note.textContent='Check Orders before retrying this sale.';
+  }
+  draw();search();history();
 }
